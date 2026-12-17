@@ -1,185 +1,86 @@
 # SQLite Workbench
 
-A desktop database browser for SQLite, written entirely in Python with
-**PySide6** (Qt), the standard library's **sqlite3** module and **matplotlib**.
-It is modelled on the well-known *DB Browser for SQLite* and was built as a
-team project for a university **Python Programming** course.
+**Python Programlama · 2026–2027 Güz**
 
-You can create, design, browse and edit SQLite database files without writing
-SQL, and run your own SQL when you want to.
+DB Browser for SQLite temel alınarak geliştirilen masaüstü uygulaması. PySide6 ile tablo tasarlayın, kayıtları düzenleyin ve SQLite dosyanız üzerinde SQL çalıştırın. Arayüz varsayılan olarak Türkçedir. İngilizceye geçmek için **Düzen → Tercihler → Dil** yolunu izleyip uygulamayı yeniden başlatın.
 
----
+![SQL sorgusu ve aylık gelir grafiği](docs/screenshots/sql.png)
 
-## Features
+## Başlangıç
 
-The table compares SQLite Workbench with the original application.
+Windows paketini kullanıyorsanız ZIP dosyasının tümünü çıkarın. `SQLiteWorkbench.exe` ile `_internal` aynı klasörde kalmalıdır. Örnek veritabanının bir kopyası üzerinde çalışın.
 
-| Area | Feature | Status |
-|---|---|---|
-| **Main window** | Menu bar, toolbar, status bar, 4 main tabs, dockable panels | ✅ |
-| | Write Changes (Ctrl+S) / Revert Changes: all edits stay in a transaction until written | ✅ |
-| | Open read-only, recent files, drag & drop of `.db` / `.csv` / `.sql` files | ✅ |
-| | Unsaved-changes prompt when closing or opening another file | ✅ |
-| | Project files (database + SQL tabs) | ✅ (own JSON format `.swproj`) |
-| **Database Structure** | Tree of tables, indices, views, triggers with columns, types and CREATE statements | ✅ |
-| | Context menu: browse, create/modify/delete table, create index, copy CREATE statement, export | ✅ |
-| **Browse Data** | Table/view selector, editable grid, NULL display | ✅ |
-| | Per-column filter row (`text`, `=x`, `<>x`, `>5`, `1~9`, `NULL`, ...) and click-to-sort | ✅ |
-| | Add / delete / duplicate rows, set NULL, copy cells | ✅ |
-| | Lazy loading for large tables, "Go to row", record count | ✅ |
-| **Edit Pragmas** | foreign_keys, journal_mode, synchronous, auto_vacuum, user_version, page_size and more | ✅ |
-| **Execute SQL** | Multiple editor tabs, syntax highlighting, line numbers | ✅ |
-| | Autocompletion of keywords, functions, table and column names (Ctrl+Space) | ✅ |
-| | Execute all / selection (Ctrl+Return, F5, Ctrl+R), execute current statement (Shift+F5) | ✅ |
-| | Results grid, message panel with rows affected and execution time, error highlighting | ✅ |
-| | Open / save `.sql` files | ✅ |
-| **Create / Modify Table** | Name, type, NN, PK, AI, U, default, check, collation, foreign key, live SQL preview | ✅ |
-| | Modify keeps the data (SQLite's safe rebuild procedure, foreign keys checked) | ✅ |
-| **Create Index** | Columns with sort order, unique, partial index clause | ✅ |
-| **Docks** | Edit Cell: text, hex, image preview, JSON pretty view, import/export file, set NULL | ✅ |
-| | DB Schema (drag names into the SQL editor), SQL Log (user vs. application) | ✅ |
-| | Plot (matplotlib): X/Y columns, line, scatter or bar, save as PNG/SVG/PDF | ✅ |
-| **Import / Export** | Import CSV (preview, separator, quote, encoding, header) and SQL files | ✅ |
-| | Export CSV, JSON and SQL dump (whole database or selected tables) | ✅ |
-| **Tools** | Compact Database (VACUUM), Integrity Check, Quick Check, Foreign-Key Check, Optimize | ✅ |
-| **Extras** | Preferences: light/dark theme, font sizes, NULL text, default directory | ✅ |
-| *Not included* | Encrypted databases (SQLCipher), attaching extra databases, remote/cloud features, extensions loading, translations | ❌ |
+Kaynak koddan çalıştırmak için Python 3.10 veya üzeri ve SQLite 3.37 veya üzeri kullanın. Python 3.14 ile Windows üzerinde denendi.
 
-## Screenshots
-
-> Screenshots will be added here.
-
-| Database Structure | Browse Data |
-|---|---|
-| *(screenshot placeholder)* | *(screenshot placeholder)* |
-
-| Execute SQL + Plot | Modify Table |
-|---|---|
-| *(screenshot placeholder)* | *(screenshot placeholder)* |
-
-Put image files in `docs/screenshots/` and link them, e.g.
-`![Browse Data](docs/screenshots/browse.png)`.
-
-## Installation
-
-Requires **Python 3.10 or newer**.
-
-### With pip
-
-Once the package is published on PyPI:
-
-```bash
-pip install sqlite-workbench-py
-sqlite-workbench
-```
-
-### From source
-
-```bash
+```powershell
 git clone https://github.com/MuhammetBirgecbu/sqlite-workbench-py.git
 cd sqlite-workbench-py
 python -m venv .venv
-# Windows:      .venv\Scripts\activate
-# macOS/Linux:  source .venv/bin/activate
-pip install -e .[dev]
-sqlite-workbench
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+Copy-Item examples\bookstore.db demo.db
+.\.venv\Scripts\python.exe -m sqlite_workbench demo.db
 ```
 
-You can also start it with `python -m sqlite_workbench`, and pass a database
-file to open it directly: `sqlite-workbench examples/bookstore.db`.
+macOS ve Linux üzerinde aynı komutlarda Python yolu olarak `.venv/bin/python`, kopyalama için `cp examples/bookstore.db demo.db` kullanın. Klasörü taşırsanız sanal ortamı yeni konumda yeniden oluşturun.
 
-### Standalone executable (no Python needed)
+## Kitapçı örneği
 
-```bash
-pip install -e .[dev]
-python scripts/build_exe.py
-```
+1. **Veritabanı yapısı** sekmesinden `books` tablosuna çift tıklayın. Örnek dosyada 14 kitap ve 8 yazar bulunur.
+2. **Yeni kayıt** ile *Sessiz Ev* başlığını girin, yazar listesinden Orhan Pamuk’u seçin ve yıl olarak 1983 yazın. Formdaki Kaydet işlemi kaydı bekleyen değişikliklere ekler.
+3. Arama kutusuna `Sessiz Ev` yazın. Filtreyi temizleyin. Ana araç çubuğundaki **Geri al** düğmesiyle ilk 14 kayda dönün. Kalıcı değişiklik için **Kaydet** veya Ctrl+S kullanın.
+4. **İlişki diyagramı** düğmesiyle altı tabloyu ve dört yabancı anahtar ilişkisini inceleyin. Tabloları sürükleyebilir ve diyagramı PNG, PDF veya SVG olarak kaydedebilirsiniz.
+5. **SQL çalıştır** sekmesinde [sunum sorgularını](examples/sunum.sql) açın. Son sorguyu çalıştırın. Grafik panelinde X olarak Ay, Y olarak Gelir ve tür olarak Sütun seçin.
 
-The application is written to a new folder such as
-`dist/SQLiteWorkbench-0.1.0/SQLiteWorkbench/`. Earlier builds are not
-overwritten. The build uses PyInstaller's `--onedir` and `--noupx` options,
-which avoid most antivirus false positives.
-
-## Usage
-
-1. **Open** a database with *File > Open Database* (Ctrl+O), or drop a file on the
-   window. Try the demo database `examples/bookstore.db`.
-2. Look at the tables in **Database Structure**. Double-click a table to browse it.
-3. Edit cells in **Browse Data**. Type in the boxes under the column titles to filter.
-4. Run queries in **Execute SQL** with Ctrl+Return (all) or Shift+F5 (current statement).
-5. Changes are kept in a transaction: **Write Changes** (Ctrl+S) saves them,
-   **Revert Changes** throws them away.
-
-To rebuild the demo database: `python examples/create_sample_db.py`.
-
-### Keyboard shortcuts
-
-| Shortcut | Action |
+| Veritabanı yapısı | Tablo tasarımı |
 |---|---|
-| Ctrl+N / Ctrl+O / Ctrl+Shift+O | New / Open / Open read-only database |
-| Ctrl+S | Write Changes |
-| Ctrl+W | Close Database |
-| Ctrl+Q | Exit |
-| Alt+1 … Alt+4 | Switch between the four tabs |
-| Ctrl+Return, F5, Ctrl+R | Execute all / selected SQL |
-| Shift+F5 | Execute current statement |
-| Ctrl+T | New SQL tab |
-| Ctrl+Space | Autocompletion in the SQL editor |
-| Ctrl+G | Go to row |
-| Ctrl+C / Delete | Copy cells / set cells to NULL (Browse Data) |
-| Ctrl+, | Preferences |
-| Alt+0 | Reset window layout |
+| ![Şema ağacı](docs/screenshots/structure.png) | ![Tablo tasarımı](docs/screenshots/design.png) |
+| **Verilere göz at** | **Yeni kayıt** |
+| ![Kitaplar](docs/screenshots/browse.png) | ![Yazar seçimi](docs/screenshots/record.png) |
 
-## Project structure
+![Kitapçı veritabanının ilişki diyagramı](docs/screenshots/diagram.png)
 
-```
-sqlite-workbench-py/
-├── src/sqlite_workbench/
-│   ├── app.py                  # QApplication start-up, entry point
-│   ├── core/                   # database layer, no Qt imports
-│   │   ├── database.py         # connection, read-only mode, transactions (write/revert)
-│   │   ├── schema.py           # tables, views, indexes, triggers, columns, foreign keys
-│   │   ├── executor.py         # runs user SQL statement by statement, timing
-│   │   ├── table_builder.py    # CREATE TABLE/INDEX, parsing, safe table rebuild
-│   │   ├── pragmas.py          # PRAGMA definitions, read/write
-│   │   ├── filters.py          # filter-row syntax -> SQL WHERE
-│   │   ├── importers.py        # CSV and SQL import
-│   │   ├── exporters.py        # CSV, JSON and SQL dump export
-│   │   ├── tools.py            # VACUUM, integrity checks, optimize
-│   │   └── sqlutils.py         # quoting, tokenizer, statement splitter
-│   ├── models/                 # Qt table models (lazy loading)
-│   ├── ui/                     # main window, tabs/, dialogs/, docks/, widgets
-│   ├── utils/                  # settings, highlighter, themes, project files
-│   └── resources/              # light.qss, dark.qss
-├── tests/                      # pytest tests (core layer + offscreen UI tests)
-├── examples/                   # bookstore.db demo database and its generator
-├── scripts/build_exe.py        # PyInstaller build
-├── pyproject.toml
-└── requirements.txt
+## Kullanım sınırları ve veri güvenliği
+
+- **Dosya → Veritabanını yedekle** seçeneği bekleyen değişiklikler kapandıktan sonra yeni bir dosya oluşturur. Mevcut dosyanın üzerine yazmaz.
+- Ana araç çubuğundaki Geri al, son kayıttan sonra bekleyen tüm değişiklikleri geri alır. SQL içinde açıkça çalıştırılan `COMMIT` değişiklikleri kalıcı hale getirir. Yalnızca güvendiğiniz SQL dosyalarını çalıştırın.
+- Başlıklı CSV verilerini mevcut tabloya eklerken yazılabilir sütun adları eşleşmelidir. Başlıksız dosyalarda sıra önemlidir. Excel için UTF-8 BOM, gerektiğinde CP1254 seçilebilir.
+- Veri tablosu satırları 1.000’lik gruplarla yükler. SQL sonuçlarında ilk 10.000 satır görünür. Sonuçların dışa aktarımı da bu satırlarla sınırlıdır. Tüm tablo için Dosya menüsünden dışa aktarın.
+- Yeni kayıt formu tek sütunlu yabancı anahtar için ilk 500 seçeneği gösterir. Daha sonraki anahtarları elle yazabilirsiniz. Zorunlu alanlar yıldızlıdır.
+- Şifreli veritabanları ve uzak sunucular desteklenmez. Bazı ayrıntılı uyarılar ve SQLite hata metinleri İngilizce kalabilir.
+
+## Kısayollar
+
+| Kısayol | İşlev |
+|---|---|
+| Ctrl+N / Ctrl+O / Ctrl+Shift+O | Oluştur, aç veya salt okunur aç |
+| Ctrl+S / Ctrl+W | Değişiklikleri kaydet veya veritabanını kapat |
+| Ctrl+Shift+D | İlişki diyagramı |
+| Alt+1 … Alt+4 | Ana sekmeler arasında geçiş |
+| F5 | Veri tablosunu yenile veya SQL sekmesinde seçimi ya da tüm komutları çalıştır |
+| Shift+F5 / Ctrl+Space | İmleçteki komutu çalıştır veya önerileri aç |
+| Ctrl+Shift+S | SQL metnini farklı kaydet |
+| Ctrl+C | SQL sonuçlarını sütun başlıklarıyla kopyala |
+
+## Mimari ve testler
+
+`src/sqlite_workbench/core` bağlantıları, işlemleri, şema bilgisini ve dosya aktarımını yönetir. Bu katman Qt kullanmaz. `models` sorgu sonuçlarını ve düzenlenebilir tabloları Qt görünümlerine sunar. `ui` içinde sekmeler, iletişim kutuları ve paneller bulunur. `utils` kullanıcı ayarlarını, dili ve temayı yönetir.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe scripts/screenshots.py
+.\.venv\Scripts\python.exe scripts/build_exe.py
 ```
 
-The **core** package knows nothing about Qt. It can be tested on its own and
-could be reused by a command-line tool. The **ui** package only talks to the
-database through the core package.
+[Test iş akışı](.github/workflows/tests.yml) her push ve pull request için Windows ve Linux üzerinde pytest çalıştıracak şekilde ayarlandı. PyInstaller çıktısı `dist` içinde yeni bir klasöre yazılır.
 
-## Running the tests
+## Ekip ve sunum
 
-```bash
-pip install -e .[dev]
-pytest
-```
+| Ekip üyesi | Sunum konusu |
+|---|---|
+| Muhammet Birge | Projenin amacı ve Python mimarisi |
+| Mustafa Uysal | Tablo tasarımı ve ilişki diyagramı |
+| Mirza German | Kayıt ekleme, arama ve geri alma |
+| İlknur Alpnar | SQL ve satış grafiği |
+| Egehan | Testler ve sonuç |
 
-The UI tests use Qt's `offscreen` platform, so they also run without a screen.
-
-## Team members
-
-| Name | Student number | Role |
-|---|---|---|
-| *Member 1* | *-* | *-* |
-| *Member 2* | *-* | *-* |
-| *Member 3* | *-* | *-* |
-| *Member 4* | *-* | *-* |
-
-## License
-
-Released under the [MIT License](LICENSE).
+[Canlı gösterim ve soru-cevap](docs/sunum/prova.md) · [MIT lisansı](LICENSE)
