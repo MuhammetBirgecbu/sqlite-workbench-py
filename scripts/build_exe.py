@@ -34,8 +34,18 @@ def next_output_dir(base: Path) -> Path:
     return base.with_name(f"{base.name}_{number}")
 
 
+def windows_build_path() -> str:
+    """Keep unrelated PATH entries (e.g. Poppler's ICU DLL) out of Qt's bundle."""
+    windows = Path(os.environ["SystemRoot"])
+    paths = [Path(sys.executable).parent, Path(sys.base_prefix),
+             Path(sys.base_prefix) / "DLLs", windows / "System32", windows]
+    return os.pathsep.join(map(str, paths))
+
+
 def main() -> int:
     """Run PyInstaller and print where the application was written."""
+    if os.name == "nt":
+        os.environ["PATH"] = windows_build_path()
     try:
         import PyInstaller.__main__ as pyinstaller
     except ImportError:
