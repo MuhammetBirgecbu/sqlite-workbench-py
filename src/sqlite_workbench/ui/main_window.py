@@ -1,21 +1,675 @@
-"""Main application window (skeleton, filled in by later milestones)."""
+"""Main application window: menus, toolbar, the four tabs and the docks."""
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QLabel, QMainWindow
+from pathlib import Path
 
-from sqlite_workbench import APP_NAME
+from PySide6.QtCore import QModelIndex, Qt
+from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QKeySequence
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QLabel,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QStyle,
+    QTabWidget,
+    QToolButton,
+)
+
+from sqlite_workbench import APP_NAME, __version__
+from sqlite_workbench.core import tools
+from sqlite_workbench.core.database import DatabaseError
+from sqlite_workbench.core.importers import import_sql_file
+from sqlite_workbench.core.table_builder import drop_object
+from sqlite_workbench.models.formatting import DisplayOptions
+from sqlite_workbench.ui.context import AppContext
+from sqlite_workbench.ui.dialogs.export_dialog import FORMAT_CSV, FORMAT_JSON, FORMAT_SQL, ExportDialog
+from sqlite_workbench.ui.dialogs.import_csv_dialog import ImportCsvDialog
+from sqlite_workbench.ui.dialogs.index_dialog import IndexDialog
+from sqlite_workbench.ui.dialogs.preferences_dialog import PreferencesDialog
+from sqlite_workbench.ui.dialogs.table_dialog import TableDialog
+from sqlite_workbench.ui.docks.edit_cell_dock import EditCellDock
+from sqlite_workbench.ui.docks.plot_dock import PlotDock
+from sqlite_workbench.ui.docks.schema_dock import SchemaDock
+from sqlite_workbench.ui.docks.sql_log_dock import SqlLogDock
+from sqlite_workbench.ui.tabs.browse_tab import BrowseTab
+from sqlite_workbench.ui.tabs.pragmas_tab import PragmasTab
+from sqlite_workbench.ui.tabs.sql_tab import SqlTab
+from sqlite_workbench.ui.tabs.structure_tab import StructureTab
+from sqlite_workbench.utils.project import PROJECT_SUFFIX, Project, load_project, save_project
+from sqlite_workbench.utils.settings import Settings
+from sqlite_workbench.utils.themes import apply_theme
+
+DB_FILTER = "SQLite database files (*.db *.sqlite *.sqlite3 *.db3);;All files (*)"
+PROJECT_FILTER = f"Project files (*{PROJECT_SUFFIX});;All files (*)"
+TAB_STRUCTURE, TAB_BROWSE, TAB_PRAGMAS, TAB_SQL = range(4)
 
 
 class MainWindow(QMainWindow):
-    """Top-level window that hosts the tabs, docks, menus and toolbar."""
+    """The application's main window."""
 
-    def __init__(self) -> None:
+    def __init__(self, settings: Settings | None = None) -> None:
         super().__init__()
+        self.ctx = AppContext(settings)
+        self.settings = self.ctx.settings
+        self.project_path: str | None = None
         self.setWindowTitle(APP_NAME)
-        self.resize(1100, 720)
-        self.setCentralWidget(QLabel("Open or create a database to get started."))
+        self.resize(1200, 780)
+        self.setAcceptDrops(True)
+        DisplayOptions.null_text = self.settings.null_text
 
-    def open_database(self, path: str) -> None:
-        """Open the database file at ``path`` (implemented in a later milestone)."""
-        self.statusBar().showMessage(f"Opening {path} is not implemented yet.")
+        self._create_actions()
+        self._create_tabs()
+        self._create_docks()
+        self._create_menus()
+        self._create_toolbar()
+        self._create_status_bar()
+
+        self.ctx.state_changed.connect(self._update_state)
+        self._default_layout = self.saveState()
+        geometry, state = self.settings.window_state()
+        if geometry is not None:
+            self.restoreGeometry(geometry)
+        if state is not None:
+            self.restoreState(state)
+        self._update_state()
+
+    # ------------------------------------------------------------ actions
+    def _action(self, text: str, slot: object, shortcut: str | QKeySequence.StandardKey | None = None,
+                icon: QStyle.StandardPixmap | None = None, tip: str | None = None) -> QAction:
+        action = QAction(text, self)
+        if icon is not None:
+            action.setIcon(self.style().standardIcon(icon))
+        if shortcut is not None:
+            action.setShortcut(QKeySequence(shortcut))
+        if tip:
+            action.setToolTip(tip)
+            action.setStatusTip(tip)
+        action.triggered.connect(slot)  # type: ignore[arg-type]
+        return action
+
+    def _create_actions(self) -> None:
+        sp = QStyle.StandardPixmap
+        self.actions: dict[str, QAction] = {
+            "new_db": self._action("&New Database...", self.new_database, QKeySequence.StandardKey.New,
+                                   sp.SP_FileIcon, "Create a new database file"),
+            "new_memory_db": self._action("New &In-Memory Database", self.new_memory_database),
+            "open_db": self._action("&Open Database...", lambda: self.ask_open_database(False),
+                                    QKeySequence.StandardKey.Open, sp.SP_DialogOpenButton,
+                                    "Open an existing database file"),
+            "open_db_ro": self._action("Open Database &Read Only...", lambda: self.ask_open_database(True),
+                                       "Ctrl+Shift+O", sp.SP_DialogOpenButton,
+                                       "Open an existing database file in read-only mode"),
+            "close_db": self._action("&Close Database", self.close_database, "Ctrl+W",
+                                     sp.SP_DialogCloseButton, "Close the current database file"),
+            "write": self._action("&Write Changes", self.write_changes, QKeySequence.StandardKey.Save,
+                                  sp.SP_DialogSaveButton, "Write changes to the database file"),
+            "revert": self._action("Re&vert Changes", self.revert_changes, None,
+                                   sp.SP_DialogDiscardButton, "Revert database to last saved state"),
+            "open_project": self._action("Open &Project...", self.ask_open_project, None,
+                                         sp.SP_DirOpenIcon, "Open a project file"),
+            "save_project": self._action("&Save Project", self.save_project, None,
+                                         sp.SP_DriveFDIcon, "Save the database file and SQL tabs as a project"),
+            "import_sql": self._action("Database from SQL file...", self.import_sql),
+            "import_csv": self._action("Table from CSV file...", self.import_csv),
+            "export_sql": self._action("Database to SQL file...", lambda: self.export(FORMAT_SQL)),
+            "export_csv": self._action("Table(s) as CSV file...", lambda: self.export(FORMAT_CSV)),
+            "export_json": self._action("Table(s) to JSON...", lambda: self.export(FORMAT_JSON)),
+            "exit": self._action("E&xit", self.close, QKeySequence.StandardKey.Quit),
+            "create_table": self._action("Create &Table...", self.create_table, None,
+                                         sp.SP_FileDialogNewFolder, "Create a new table"),
+            "modify_table": self._action("&Modify Table...", self.modify_table, None,
+                                         sp.SP_FileDialogDetailedView, "Modify the selected table"),
+            "delete_object": self._action("&Delete Table...", self.delete_object, None,
+                                          sp.SP_TrashIcon, "Delete the selected object"),
+            "create_index": self._action("Create &Index...", self.create_index, None,
+                                         sp.SP_FileDialogListView, "Create a new index"),
+            "preferences": self._action("&Preferences...", self.show_preferences, "Ctrl+,"),
+            "compact": self._action("&Compact Database...", self.compact_database),
+            "integrity": self._action("&Integrity Check", lambda: self.run_check("integrity")),
+            "quick_check": self._action("&Quick Integrity Check", lambda: self.run_check("quick")),
+            "fk_check": self._action("&Foreign-Key Check", lambda: self.run_check("foreign_keys")),
+            "optimize": self._action("&Optimize", self.optimize),
+            "goto_row": self._action("&Go to Row...", self.go_to_row, "Ctrl+G"),
+            "reset_layout": self._action("Reset Window Layout", self.reset_layout, "Alt+0"),
+            "about": self._action("&About", self.show_about),
+        }
+        for number in range(4):
+            action = QAction(self)
+            action.setShortcut(QKeySequence(f"Alt+{number + 1}"))
+            action.triggered.connect(lambda _checked=False, n=number: self.tabs.setCurrentIndex(n))
+            self.addAction(action)
+
+    # --------------------------------------------------------------- tabs
+    def _create_tabs(self) -> None:
+        self.structure_tab = StructureTab(self.ctx, self.actions)
+        self.browse_tab = BrowseTab(self.ctx)
+        self.pragmas_tab = PragmasTab(self.ctx)
+        self.sql_tab = SqlTab(self.ctx)
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.addTab(self.structure_tab, "Database Structure")
+        self.tabs.addTab(self.browse_tab, "Browse Data")
+        self.tabs.addTab(self.pragmas_tab, "Edit Pragmas")
+        self.tabs.addTab(self.sql_tab, "Execute SQL")
+        self.setCentralWidget(self.tabs)
+        self.structure_tab.browse_requested.connect(self.browse_table)
+        self.structure_tab.export_csv_requested.connect(lambda name: self.export(FORMAT_CSV, name))
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+
+    def browse_table(self, name: str) -> None:
+        """Switch to Browse Data and show ``name``."""
+        self.browse_tab.select_table(name)
+        self.tabs.setCurrentIndex(TAB_BROWSE)
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index == TAB_SQL:
+            self.plot_dock.set_model(self.sql_tab.result_model)
+            self.edit_cell_dock.show_cell(self.sql_tab.result_model, self.sql_tab.result_view.currentIndex())
+        elif index == TAB_BROWSE:
+            self.plot_dock.set_model(self.browse_tab.model)
+            self.edit_cell_dock.show_cell(self.browse_tab.model, self.browse_tab.view.currentIndex())
+        if index == TAB_PRAGMAS:
+            self.pragmas_tab.load()
+
+    # -------------------------------------------------------------- docks
+    def _create_docks(self) -> None:
+        self.edit_cell_dock = EditCellDock(self)
+        self.schema_dock = SchemaDock(self.ctx, self)
+        self.sql_log_dock = SqlLogDock(self.ctx, self)
+        self.plot_dock = PlotDock(self)
+        area = Qt.DockWidgetArea.RightDockWidgetArea
+        for dock in (self.edit_cell_dock, self.plot_dock, self.schema_dock, self.sql_log_dock):
+            self.addDockWidget(area, dock)
+        self.tabifyDockWidget(self.edit_cell_dock, self.plot_dock)
+        self.tabifyDockWidget(self.plot_dock, self.schema_dock)
+        self.tabifyDockWidget(self.schema_dock, self.sql_log_dock)
+        self.resizeDocks([self.edit_cell_dock], [380], Qt.Orientation.Horizontal)
+        self.edit_cell_dock.raise_()
+        self.browse_tab.current_cell_changed.connect(
+            lambda index: self._show_cell(self.browse_tab.model, index))
+        self.sql_tab.current_cell_changed.connect(
+            lambda index: self._show_cell(self.sql_tab.result_model, index))
+        self.browse_tab.table_combo.currentTextChanged.connect(
+            lambda _name: self.plot_dock.set_model(self.browse_tab.model))
+        self.sql_tab.result_model.modelReset.connect(
+            lambda: self.plot_dock.set_model(self.sql_tab.result_model))
+        self.browse_tab.model.modelReset.connect(
+            lambda: self.edit_cell_dock.show_cell(self.browse_tab.model, QModelIndex()))
+        self.plot_dock.visibilityChanged.connect(lambda visible: visible and self.plot_dock.draw())
+
+    def _show_cell(self, model: object, index: QModelIndex) -> None:
+        self.edit_cell_dock.show_cell(model, index)
+
+    # -------------------------------------------------------------- menus
+    def _create_menus(self) -> None:
+        a = self.actions
+        file_menu = self.menuBar().addMenu("&File")
+        for name in ("new_db", "new_memory_db", "open_db", "open_db_ro"):
+            file_menu.addAction(a[name])
+        file_menu.addAction(a["close_db"])
+        file_menu.addSeparator()
+        file_menu.addAction(a["write"])
+        file_menu.addAction(a["revert"])
+        file_menu.addSeparator()
+        import_menu = file_menu.addMenu("&Import")
+        import_menu.addAction(a["import_sql"])
+        import_menu.addAction(a["import_csv"])
+        export_menu = file_menu.addMenu("&Export")
+        export_menu.addAction(a["export_sql"])
+        export_menu.addAction(a["export_csv"])
+        export_menu.addAction(a["export_json"])
+        file_menu.addSeparator()
+        file_menu.addAction(a["open_project"])
+        file_menu.addAction(a["save_project"])
+        file_menu.addSeparator()
+        self.recent_menu = file_menu.addMenu("Recent Files")
+        self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
+        file_menu.addSeparator()
+        file_menu.addAction(a["exit"])
+
+        edit_menu = self.menuBar().addMenu("&Edit")
+        for name in ("create_table", "modify_table", "delete_object", "create_index"):
+            edit_menu.addAction(a[name])
+        edit_menu.addSeparator()
+        edit_menu.addAction(a["goto_row"])
+        edit_menu.addSeparator()
+        edit_menu.addAction(a["preferences"])
+
+        view_menu = self.menuBar().addMenu("&View")
+        for dock in (self.edit_cell_dock, self.plot_dock, self.schema_dock, self.sql_log_dock):
+            view_menu.addAction(dock.toggleViewAction())
+        view_menu.addSeparator()
+        view_menu.addAction(a["reset_layout"])
+
+        tools_menu = self.menuBar().addMenu("&Tools")
+        for name in ("compact", "integrity", "quick_check", "fk_check", "optimize"):
+            tools_menu.addAction(a[name])
+
+        help_menu = self.menuBar().addMenu("&Help")
+        help_menu.addAction(a["about"])
+
+    def _fill_recent_menu(self) -> None:
+        self.recent_menu.clear()
+        files = self.settings.recent_files
+        for number, path in enumerate(files, start=1):
+            action = self.recent_menu.addAction(f"&{number} {path}")
+            action.triggered.connect(lambda _checked=False, p=path: self.open_database(p))
+            action.setEnabled(Path(path).exists())
+        if files:
+            self.recent_menu.addSeparator()
+            self.recent_menu.addAction("Clear List", self.settings.clear_recent_files)
+        else:
+            self.recent_menu.addAction("(empty)").setEnabled(False)
+
+    def _create_toolbar(self) -> None:
+        toolbar = self.addToolBar("Main")
+        toolbar.setObjectName("MainToolbar")
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toolbar.addAction(self.actions["new_db"])
+        open_button = QToolButton()
+        open_button.setDefaultAction(self.actions["open_db"])
+        open_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        open_menu = QMenu(open_button)
+        open_menu.addAction(self.actions["open_db_ro"])
+        open_button.setMenu(open_menu)
+        open_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        toolbar.addWidget(open_button)
+        toolbar.addAction(self.actions["write"])
+        toolbar.addAction(self.actions["revert"])
+        toolbar.addSeparator()
+        toolbar.addAction(self.actions["open_project"])
+        toolbar.addAction(self.actions["save_project"])
+
+    def _create_status_bar(self) -> None:
+        self.read_only_label = QLabel("Read only")
+        self.read_only_label.setToolTip("The database is opened in read-only mode")
+        self.encoding_label = QLabel("UTF-8")
+        self.statusBar().addPermanentWidget(self.read_only_label)
+        self.statusBar().addPermanentWidget(self.encoding_label)
+
+    # -------------------------------------------------------------- state
+    def _update_state(self) -> None:
+        db = self.ctx.db
+        is_open = db.is_open
+        writable = is_open and not db.read_only
+        dirty = db.has_unsaved_changes
+        a = self.actions
+        a["write"].setEnabled(dirty)
+        a["revert"].setEnabled(dirty)
+        for name in ("close_db", "save_project", "export_sql", "export_csv", "export_json",
+                     "integrity", "quick_check", "fk_check", "goto_row"):
+            a[name].setEnabled(is_open)
+        for name in ("create_table", "create_index", "import_sql", "import_csv", "compact", "optimize"):
+            a[name].setEnabled(writable)
+        a["modify_table"].setEnabled(writable)
+        a["delete_object"].setEnabled(writable)
+        self.read_only_label.setVisible(is_open and db.read_only)
+        name = (str(db.path) if db.path else ":memory:") if is_open else ""
+        self.setWindowTitle(f"{APP_NAME} - {name}[*]" if is_open else APP_NAME)
+        self.setWindowModified(dirty)
+        if is_open:
+            encoding = db.query_value("PRAGMA encoding") if not dirty else self.encoding_label.text()
+            self.encoding_label.setText(str(encoding))
+
+    def _error(self, title: str, error: Exception | str) -> None:
+        QMessageBox.warning(self, title, str(error))
+
+    def _schema_or_data_changed(self) -> None:
+        """Refresh everything after an operation that changed the schema."""
+        self.ctx.refresh_schema()
+
+    # ------------------------------------------------------ open / close
+    def maybe_save(self) -> bool:
+        """Ask what to do with pending changes. Returns False if the user cancelled."""
+        if not self.ctx.db.has_unsaved_changes:
+            return True
+        answer = QMessageBox.question(
+            self, APP_NAME,
+            "Do you want to save the changes made to the database file?",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel)
+        if answer == QMessageBox.StandardButton.Cancel:
+            return False
+        try:
+            if answer == QMessageBox.StandardButton.Save:
+                self.ctx.db.commit()
+            else:
+                self.ctx.db.rollback()
+        except DatabaseError as exc:
+            self._error("Write Changes", exc)
+            return False
+        return True
+
+    def new_database(self) -> None:
+        """Create a new database file and offer to create the first table."""
+        if not self.maybe_save():
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Choose a filename to save under",
+                                              self.settings.default_directory, DB_FILTER)
+        if not path:
+            return
+        if not Path(path).suffix:
+            path += ".db"
+        try:
+            self.ctx.db.create(path)
+        except DatabaseError as exc:
+            self._error("New Database", exc)
+            return
+        self._after_open(path)
+        self.create_table()
+
+    def new_memory_database(self) -> None:
+        """Open a temporary database that only lives in memory."""
+        if self.maybe_save():
+            self.ctx.db.open_memory()
+            self._after_open(None)
+
+    def ask_open_database(self, read_only: bool = False) -> None:
+        """Show a file dialog and open the chosen database."""
+        title = "Choose a database file" + (" (read-only)" if read_only else "")
+        path, _ = QFileDialog.getOpenFileName(self, title, self.settings.default_directory, DB_FILTER)
+        if path:
+            self.open_database(path, read_only)
+
+    def open_database(self, path: str, read_only: bool = False) -> bool:
+        """Open ``path`` (asking about pending changes first). Returns True on success."""
+        if path.lower().endswith(PROJECT_SUFFIX):
+            return self.open_project(path)
+        if not self.maybe_save():
+            return False
+        try:
+            self.ctx.db.open(path, read_only=read_only)
+        except DatabaseError as exc:
+            self._error("Open Database", exc)
+            return False
+        self.project_path = None
+        self._after_open(path)
+        return True
+
+    def _after_open(self, path: str | None) -> None:
+        if path:
+            self.settings.add_recent_file(path)
+        self.ctx.refresh_schema()
+        self.pragmas_tab.load()
+        self.statusBar().showMessage(f"Opened {path or 'in-memory database'}", 5000)
+        if self.tabs.currentIndex() == TAB_PRAGMAS:
+            self.tabs.setCurrentIndex(TAB_STRUCTURE)
+
+    def close_database(self) -> bool:
+        """Close the open database (asking about pending changes first)."""
+        if not self.maybe_save():
+            return False
+        self.ctx.db.close()
+        self.project_path = None
+        self.ctx.refresh_schema()
+        return True
+
+    def write_changes(self) -> None:
+        """Commit the pending transaction (Ctrl+S)."""
+        try:
+            self.ctx.db.commit()
+        except DatabaseError as exc:
+            self._error("Write Changes", exc)
+            return
+        self.statusBar().showMessage("Changes written to disk.", 4000)
+
+    def revert_changes(self) -> None:
+        """Roll back the pending transaction after confirmation."""
+        answer = QMessageBox.question(
+            self, "Revert Changes",
+            "Are you sure you want to undo all changes made to the database file since the last save?")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.ctx.db.rollback()
+        self.ctx.refresh_schema()
+        self.ctx.data_changed.emit()
+
+    # ----------------------------------------------------------- projects
+    def ask_open_project(self) -> None:
+        """Choose and open a project file."""
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a project file to open",
+                                              self.settings.default_directory, PROJECT_FILTER)
+        if path:
+            self.open_project(path)
+
+    def open_project(self, path: str) -> bool:
+        """Open the database and SQL tabs stored in a project file."""
+        try:
+            project = load_project(path)
+        except (OSError, ValueError) as exc:
+            self._error("Open Project", exc)
+            return False
+        if not self.open_database(project.database, project.read_only):
+            return False
+        self.project_path = path
+        self.sql_tab.restore_tabs(project.sql_tabs)
+        self.sql_tab.editor_tabs.setCurrentIndex(min(project.current_tab, self.sql_tab.editor_tabs.count() - 1))
+        if project.browse_table:
+            self.browse_tab.select_table(project.browse_table)
+        self.settings.add_recent_file(path)
+        return True
+
+    def save_project(self) -> None:
+        """Save the database path and SQL tabs into a project file."""
+        db = self.ctx.db
+        if not db.is_open or db.path is None:
+            self._error("Save Project", "Only databases stored in a file can be saved in a project.")
+            return
+        path = self.project_path
+        if not path:
+            suggestion = str(Path(db.path).with_suffix(PROJECT_SUFFIX))
+            path, _ = QFileDialog.getSaveFileName(self, "Save project", suggestion, PROJECT_FILTER)
+            if not path:
+                return
+        project = Project(str(db.path), db.read_only, self.browse_tab.current_table(),
+                          self.sql_tab.editor_tabs.currentIndex(), self.sql_tab.tab_contents())
+        try:
+            save_project(project, path)
+        except OSError as exc:
+            self._error("Save Project", exc)
+            return
+        self.project_path = path
+        self.statusBar().showMessage(f"Project saved to {path}", 4000)
+
+    # ------------------------------------------------------ schema edits
+    def create_table(self) -> None:
+        """Show the Create Table dialog."""
+        if TableDialog(self.ctx, parent=self).exec():
+            self._schema_or_data_changed()
+
+    def modify_table(self) -> None:
+        """Show the Modify Table dialog for the selected (or browsed) table."""
+        selected = self.structure_tab.selected_object()
+        table = selected[1] if selected and selected[0] == "table" else self.browse_tab.current_table()
+        if not table or table not in [t.name for t in (self.ctx.schema.tables if self.ctx.schema else [])]:
+            self._error("Modify Table", "Please select a table first.")
+            return
+        if TableDialog(self.ctx, table, parent=self).exec():
+            self._schema_or_data_changed()
+
+    def create_index(self) -> None:
+        """Show the Create Index dialog."""
+        selected = self.structure_tab.selected_object()
+        table = selected[1] if selected and selected[0] == "table" else None
+        if IndexDialog(self.ctx, table, parent=self).exec():
+            self._schema_or_data_changed()
+
+    def delete_object(self) -> None:
+        """Drop the object selected in the structure tab after confirmation."""
+        selected = self.structure_tab.selected_object()
+        if not selected:
+            self._error("Delete", "Please select a table, view, index or trigger first.")
+            return
+        obj_type, name = selected
+        message = f"Are you sure you want to delete the {obj_type} '{name}'?"
+        if obj_type == "table":
+            message += "\nAll data associated with the table will be lost."
+        if QMessageBox.question(self, "Delete", message) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            drop_object(self.ctx.db, obj_type, name)
+        except (DatabaseError, ValueError) as exc:
+            self._error("Delete", exc)
+            return
+        self._schema_or_data_changed()
+
+    # ----------------------------------------------------- import/export
+    def import_sql(self) -> None:
+        """Run an SQL file against the open database (or a new one)."""
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a text file", self.settings.default_directory,
+                                              "SQL files (*.sql);;All files (*)")
+        if not path:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            count = import_sql_file(self.ctx.db, path)
+        except (DatabaseError, OSError) as exc:
+            QApplication.restoreOverrideCursor()
+            self._error("Import SQL", exc)
+            return
+        QApplication.restoreOverrideCursor()
+        self._schema_or_data_changed()
+        QMessageBox.information(self, "Import SQL", f"Import completed: {count} statements executed.\n"
+                                "Use Write Changes to save them.")
+
+    def import_csv(self, path: str | None = None) -> None:
+        """Import a CSV file into a table."""
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Choose a text file", self.settings.default_directory,
+                                                  "CSV files (*.csv *.tsv *.txt);;All files (*)")
+        if not path:
+            return
+        dialog = ImportCsvDialog(self.ctx, path, self)
+        if dialog.exec():
+            self._schema_or_data_changed()
+            self.browse_table(dialog.table_edit.text().strip())
+            self.statusBar().showMessage(f"Imported {dialog.imported_rows} rows.", 5000)
+
+    def export(self, fmt: str, table: str | None = None) -> None:
+        """Show the export dialog for CSV, JSON or SQL."""
+        ExportDialog(self.ctx, fmt, table, self).exec()
+
+    # -------------------------------------------------------------- tools
+    def _commit_first(self, title: str) -> bool:
+        if not self.ctx.db.has_unsaved_changes:
+            return True
+        answer = QMessageBox.question(
+            self, title, "This requires writing all pending changes first. Write them now?")
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        self.ctx.db.commit()
+        return True
+
+    def compact_database(self) -> None:
+        """Run VACUUM (Tools > Compact Database)."""
+        if not self._commit_first("Compact Database"):
+            return
+        try:
+            before, after = tools.compact_database(self.ctx.db)
+        except DatabaseError as exc:
+            self._error("Compact Database", exc)
+            return
+        QMessageBox.information(self, "Compact Database",
+                                f"Database compacted.\nSize before: {before:,} bytes\nSize after: {after:,} bytes")
+
+    def run_check(self, kind: str) -> None:
+        """Run an integrity or foreign key check and show the result."""
+        try:
+            if kind == "integrity":
+                lines = tools.integrity_check(self.ctx.db)
+            elif kind == "quick":
+                lines = tools.quick_check(self.ctx.db)
+            else:
+                rows = tools.foreign_key_check(self.ctx.db)
+                lines = [f"Table {t}, rowid {r}: missing row in {p} (foreign key #{i})"
+                         for t, r, p, i in rows] or ["ok"]
+        except DatabaseError as exc:
+            self._error("Check", exc)
+            return
+        title = {"integrity": "Integrity Check", "quick": "Quick Integrity Check"}.get(kind, "Foreign-Key Check")
+        text = "\n".join(lines[:200])
+        if lines == ["ok"]:
+            QMessageBox.information(self, title, "No problems found (result: ok).")
+        else:
+            QMessageBox.warning(self, title, f"{len(lines)} problem(s) found:\n\n{text}")
+
+    def optimize(self) -> None:
+        """Run PRAGMA optimize."""
+        try:
+            tools.optimize(self.ctx.db)
+        except DatabaseError as exc:
+            self._error("Optimize", exc)
+            return
+        self.statusBar().showMessage("Optimize finished.", 4000)
+
+    def go_to_row(self) -> None:
+        """Ask for a row number in the Browse Data tab."""
+        self.tabs.setCurrentIndex(TAB_BROWSE)
+        self.browse_tab.ask_go_to_row()
+
+    # ---------------------------------------------------------- settings
+    def show_preferences(self) -> None:
+        """Show the Preferences dialog and apply the new settings."""
+        if PreferencesDialog(self.settings, self).exec():
+            self.apply_settings()
+
+    def apply_settings(self) -> None:
+        """Apply theme, fonts and display options from the settings."""
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            apply_theme(app, self.settings.theme, self.settings.font_size)
+        DisplayOptions.null_text = self.settings.null_text
+        self.sql_tab.apply_settings(self.settings.theme == "dark", self.settings.editor_font_size)
+        self.browse_tab.view.viewport().update()
+        self.ctx.settings_changed.emit()
+
+    def reset_layout(self) -> None:
+        """Put all docks back to their default places."""
+        self.restoreState(self._default_layout)
+        for dock in (self.edit_cell_dock, self.plot_dock, self.schema_dock, self.sql_log_dock):
+            dock.show()
+        self.edit_cell_dock.raise_()
+
+    def show_about(self) -> None:
+        """Show the About box."""
+        QMessageBox.about(
+            self, f"About {APP_NAME}",
+            f"<h3>{APP_NAME} {__version__}</h3>"
+            "<p>A desktop database browser for SQLite, written in Python with PySide6.</p>"
+            "<p>University team project for the Python Programming course.</p>"
+            "<p>Released under the MIT License.</p>")
+
+    # ---------------------------------------------------------- events
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
+        """Accept files dragged onto the window."""
+        if event.mimeData().hasUrls() and any(u.isLocalFile() for u in event.mimeData().urls()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
+        """Open a dropped database/project, import a CSV, or load an SQL file."""
+        files = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        if not files:
+            return
+        path = files[0]
+        suffix = Path(path).suffix.lower()
+        event.acceptProposedAction()
+        if suffix in (".csv", ".tsv") and self.ctx.db.is_open and not self.ctx.db.read_only:
+            self.import_csv(path)
+        elif suffix == ".sql":
+            self.tabs.setCurrentIndex(TAB_SQL)
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
+            self.sql_tab.new_tab(text, Path(path).name, path)
+        else:
+            self.open_database(path)
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+        """Ask about unsaved changes and remember the window layout."""
+        if not self.maybe_save():
+            event.ignore()
+            return
+        self.settings.save_window_state(self.saveGeometry(), self.saveState())
+        self.ctx.db.close()
+        event.accept()

@@ -17,10 +17,14 @@ def main(argv: list[str] | None = None) -> int:
     app.setOrganizationName(ORG_NAME)
     app.setApplicationVersion(__version__)
 
-    # Imported here so that ``--help``-style tooling can import this module cheaply.
+    # Imported here so that tools can import this module without loading the whole UI.
     from sqlite_workbench.ui.main_window import MainWindow
+    from sqlite_workbench.utils.settings import Settings
+    from sqlite_workbench.utils.themes import apply_theme
 
-    window = MainWindow()
+    settings = Settings()
+    apply_theme(app, settings.theme, settings.font_size)
+    window = MainWindow(settings)
     window.show()
     if len(argv) > 1:
         window.open_database(argv[1])
