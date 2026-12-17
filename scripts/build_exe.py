@@ -1,0 +1,76 @@
+"""Build a standalone desktop version of SQLite Workbench with PyInstaller.
+
+Usage (from the project root, with the dev requirements installed)::
+
+    python scripts/build_exe.py
+
+The build uses ``--onedir`` (a folder with the executable and its libraries)
+and ``--noupx`` (no executable compression). Both choices make antivirus
+false positives much less likely than a compressed single-file build.
+
+Every build goes into a new folder, e.g. ``dist/SQLiteWorkbench-0.1.0``,
+then ``dist/SQLiteWorkbench-0.1.0_2`` and so on: earlier builds are never
+overwritten.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "src"
+APP_NAME = "SQLiteWorkbench"
+
+
+def next_output_dir(base: Path) -> Path:
+    """Return ``base`` or the first ``base_N`` that does not exist yet."""
+    if not base.exists():
+        return base
+    number = 2
+    while base.with_name(f"{base.name}_{number}").exists():
+        number += 1
+    return base.with_name(f"{base.name}_{number}")
+
+
+def main() -> int:
+    """Run PyInstaller and print where the application was written."""
+    try:
+        import PyInstaller.__main__ as pyinstaller
+    except ImportError:
+        print("PyInstaller is not installed. Run: pip install -e .[dev]")
+        return 1
+    sys.path.insert(0, str(SRC))
+    from sqlite_workbench import __version__
+
+    output = next_output_dir(ROOT / "dist" / f"{APP_NAME}-{__version__}")
+    work = ROOT / "build" / "pyinstaller"
+    resources = SRC / "sqlite_workbench" / "resources"
+    separator = os.pathsep  # ";" on Windows, ":" elsewhere
+    args = [
+        str(SRC / "sqlite_workbench" / "__main__.py"),
+        "--name", APP_NAME,
+        "--onedir",
+        "--noupx",
+        "--windowed",
+        "--noconfirm",
+        "--clean",
+        "--paths", str(SRC),
+        "--add-data", f"{resources}{separator}sqlite_workbench/resources",
+        "--distpath", str(output),
+        "--workpath", str(work),
+        "--specpath", str(work),
+        # Only the Qt parts we use; keeps the folder smaller.
+        "--exclude-module", "tkinter",
+        "--exclude-module", "PySide6.QtWebEngineCore",
+        "--exclude-module", "PySide6.Qt3DCore",
+    ]
+    pyinstaller.run(args)
+    executable = output / APP_NAME / (APP_NAME + (".exe" if os.name == "nt" else ""))
+    print(f"\nBuild finished: {executable}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
