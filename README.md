@@ -1,18 +1,27 @@
 # SQLite Workbench
 
+**[Windows için indir (0.2.0 ZIP)](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases/download/v0.2.0/SQLiteWorkbench-0.2.0-Windows.zip)** · [Koyu temayı aç](#tema)
+
 [![Windows ve Linux testleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml) · [MIT lisansı](LICENSE) · [Örnek sorgular](examples/sunum.sql)
 
 SQLite Workbench, SQLite dosyalarını açmak, tablo tasarlamak ve kayıtları düzenlemek için geliştirdiğimiz bir masaüstü uygulaması. DB Browser for SQLite’ı örnek alarak Python ve PySide6 ile geliştirdik.
 
 Örnek kitapçı veritabanında bir kitabı yazarına bağlayabilir, değişiklikleri kaydetmeden önce geri alabilir ve aylık satışları SQL sorgusundan grafiğe dönüştürebilirsiniz.
 
-![SQL sorgusu ve aylık gelir grafiği](docs/screenshots/sql.png)
+![Koyu temada SQL sorgusu ve aylık gelir grafiği](docs/screenshots/sql.png)
 
 ## Kurulum
 
 ### Windows paketi
 
-Windows paketini kullanıyorsanız ZIP dosyasının tümünü çıkarın. `SQLiteWorkbench.exe` ile `_internal` aynı klasörde kalmalıdır. Örnek veritabanının bir kopyası üzerinde çalışın.
+1. Yukarıdaki **Windows için indir** bağlantısını kullanın. GitHub’daki **Code → Download ZIP** seçeneği yalnızca kaynak kodunu indirir.
+2. ZIP dosyasına sağ tıklayıp **Tümünü ayıkla** seçeneğini kullanın. Python kurmanız gerekmez.
+3. Çıkan `SQLiteWorkbench` klasöründe `SQLiteWorkbench.exe` dosyasına çift tıklayın. `_internal` klasörünü EXE ile birlikte tutun.
+4. `bookstore.db` dosyasını `demo.db` adıyla kopyalayın. Uygulamada **Ctrl+O** ile bu kopyayı açın.
+
+### Tema
+
+İlk açılışta açık tema seçilidir. **Düzen → Tercihler → Tema → Koyu → Kaydet** yolunu izleyin. Tercihleri **Ctrl + virgül** ile de açabilirsiniz. Tema hemen değişir ve seçim o bilgisayarda saklanır. GitHub’ın görünüm ayarı uygulamayı etkilemez.
 
 ### Kaynak koddan çalıştırma
 
