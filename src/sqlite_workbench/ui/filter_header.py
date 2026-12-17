@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import QHeaderView, QLineEdit, QWidget
 
@@ -43,7 +45,7 @@ class FilterHeader(QHeaderView):
         for column in range(count):
             editor = QLineEdit(self)
             editor.setObjectName("filterEdit")
-            editor.setPlaceholderText("Filter")
+            editor.setPlaceholderText(ui_text("Filter"))
             editor.setClearButtonEnabled(True)
             editor.setToolTip("Filter: text, =x, <>x, >5, <5, 1~9, NULL, NOT NULL")
             editor.textChanged.connect(lambda _text, c=column: self._schedule(c))

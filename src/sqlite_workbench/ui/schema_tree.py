@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHeaderView, QStyle, QTreeWidget, QTreeWidgetItem, QWidget
 
@@ -20,11 +22,11 @@ def one_line(sql: str | None) -> str:
 class SchemaTree(QTreeWidget):
     """Shows a :class:`Schema`. Columns: Name, Type, Schema (CREATE statement)."""
 
-    GROUPS = (("table", "Tables"), ("index", "Indices"), ("view", "Views"), ("trigger", "Triggers"))
+    GROUPS = (("table", ui_text("Tables")), ("index", ui_text("Indices")), ("view", ui_text("Views")), ("trigger", ui_text("Triggers")))
 
     def __init__(self, show_schema_column: bool = True, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        headers = ["Name", "Type", "Schema"] if show_schema_column else ["Name", "Type"]
+        headers = [ui_text("Name"), ui_text("Type"), ui_text("Schema")] if show_schema_column else [ui_text("Name"), ui_text("Type")]
         self.setHeaderLabels(headers)
         self.setColumnCount(len(headers))
         self.setAlternatingRowColors(True)

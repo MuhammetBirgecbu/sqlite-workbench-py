@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
@@ -23,21 +25,21 @@ class SqlLogDock(QDockWidget):
     """Keeps two logs and shows the one chosen in "Submitted by"."""
 
     def __init__(self, ctx: AppContext, parent: QWidget | None = None) -> None:
-        super().__init__("SQL Log", parent)
+        super().__init__(ui_text("SQL Log"), parent)
         self.setObjectName("SqlLogDock")
         self._logs: dict[str, list[str]] = {SOURCE_USER: [], SOURCE_APP: []}
         self.source_combo = QComboBox()
-        self.source_combo.addItem("User", SOURCE_USER)
-        self.source_combo.addItem("Application", SOURCE_APP)
+        self.source_combo.addItem(ui_text("User"), SOURCE_USER)
+        self.source_combo.addItem(ui_text("Application"), SOURCE_APP)
         self.source_combo.currentIndexChanged.connect(self._show_current)
-        clear = QPushButton("Clear")
+        clear = QPushButton(ui_text("Clear"))
         clear.clicked.connect(self.clear)
         self.text = QPlainTextEdit()
         self.text.setReadOnly(True)
         self.text.setMaximumBlockCount(MAX_ENTRIES * 3)
 
         top = QHBoxLayout()
-        top.addWidget(QLabel("Submitted by:"))
+        top.addWidget(QLabel(ui_text("Submitted by:")))
         top.addWidget(self.source_combo)
         top.addStretch()
         top.addWidget(clear)

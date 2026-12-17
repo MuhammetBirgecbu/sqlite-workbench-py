@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -26,8 +28,8 @@ from sqlite_workbench.core.exporters import CsvExportOptions, export_csv, export
 from sqlite_workbench.ui.context import AppContext
 
 FORMAT_CSV, FORMAT_JSON, FORMAT_SQL = "csv", "json", "sql"
-TITLES = {FORMAT_CSV: "Export data as CSV", FORMAT_JSON: "Export data as JSON",
-          FORMAT_SQL: "Export SQL"}
+TITLES = {FORMAT_CSV: ui_text("Export data as CSV"), FORMAT_JSON: ui_text("Export data as JSON"),
+          FORMAT_SQL: ui_text("Export SQL")}
 NEWLINES = {"Windows: CR+LF (\\r\\n)": "\r\n", "Unix: LF (\\n)": "\n"}
 
 
@@ -51,9 +53,9 @@ class ExportDialog(QDialog):
             item = self.table_list.item(i)
             select_everything = preselect is None and fmt == FORMAT_SQL
             item.setSelected(select_everything or item.text() == preselect)
-        select_all = QPushButton("Select All")
+        select_all = QPushButton(ui_text("Select All"))
         select_all.clicked.connect(self.table_list.selectAll)
-        deselect = QPushButton("Deselect All")
+        deselect = QPushButton(ui_text("Deselect All"))
         deselect.clicked.connect(self.table_list.clearSelection)
         list_buttons = QHBoxLayout()
         list_buttons.addWidget(select_all)
@@ -61,12 +63,12 @@ class ExportDialog(QDialog):
         list_buttons.addStretch()
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Tables:" if fmt == FORMAT_SQL else "Tables and views:"))
+        layout.addWidget(QLabel(ui_text("Tables:") if fmt == FORMAT_SQL else ui_text("Tables and views:")))
         layout.addWidget(self.table_list)
         layout.addLayout(list_buttons)
         form = QFormLayout()
         if fmt == FORMAT_CSV:
-            self.header_check = QCheckBox("Column names in first line")
+            self.header_check = QCheckBox(ui_text("Column names in first line"))
             self.header_check.setChecked(True)
             self.separator_combo = QComboBox()
             self.separator_combo.setEditable(True)
@@ -77,19 +79,22 @@ class ExportDialog(QDialog):
             self.newline_combo = QComboBox()
             self.newline_combo.addItems(list(NEWLINES))
             form.addRow("", self.header_check)
-            form.addRow("Field separator:", self.separator_combo)
-            form.addRow("Quote character:", self.quote_combo)
-            form.addRow("New line characters:", self.newline_combo)
+            self.encoding_combo = QComboBox()
+            self.encoding_combo.addItems(["utf-8-sig", "utf-8", "cp1254"])
+            form.addRow(ui_text("Encoding:"), self.encoding_combo)
+            form.addRow(ui_text("Field separator:"), self.separator_combo)
+            form.addRow(ui_text("Quote character:"), self.quote_combo)
+            form.addRow(ui_text("New line characters:"), self.newline_combo)
         elif fmt == FORMAT_JSON:
-            self.pretty_check = QCheckBox("Pretty print")
+            self.pretty_check = QCheckBox(ui_text("Pretty print"))
             self.pretty_check.setChecked(True)
             form.addRow("", self.pretty_check)
         else:
             self.content_combo = QComboBox()
-            self.content_combo.addItems(["Export schema and data", "Export schema only",
-                                         "Export data only"])
-            self.keep_schema_check = QCheckBox("Keep old schema (CREATE TABLE IF NOT EXISTS)")
-            form.addRow("Content:", self.content_combo)
+            self.content_combo.addItems([ui_text("Export schema and data"), ui_text("Export schema only"),
+                                         ui_text("Export data only")])
+            self.keep_schema_check = QCheckBox(ui_text("Keep old schema (CREATE TABLE IF NOT EXISTS)"))
+            form.addRow(ui_text("Content:"), self.content_combo)
             form.addRow("", self.keep_schema_check)
         layout.addLayout(form)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -109,6 +114,7 @@ class ExportDialog(QDialog):
             separator="\t" if separator == "Tab" else (separator[:1] or ","),
             quote="" if quote == "(none)" else quote[:1],
             include_header=self.header_check.isChecked(),
+            encoding=self.encoding_combo.currentText(),
             newline=NEWLINES[self.newline_combo.currentText()],
         )
 
@@ -119,7 +125,7 @@ class ExportDialog(QDialog):
             return
         try:
             message = self._export(tables)
-        except (DatabaseError, OSError) as exc:
+        except (DatabaseError, OSError, UnicodeError) as exc:
             QMessageBox.warning(self, self.windowTitle(), f"Export failed:\n{exc}")
             return
         if message:
@@ -128,7 +134,7 @@ class ExportDialog(QDialog):
 
     def _ask_file(self, suggestion: str, file_filter: str) -> str:
         start = str(Path(self.ctx.settings.default_directory) / suggestion)
-        path, _ = QFileDialog.getSaveFileName(self, "Choose a file name", start, file_filter)
+        path, _ = QFileDialog.getSaveFileName(self, ui_text("Choose a file name"), start, file_filter)
         return path
 
     def _export(self, tables: list[str]) -> str:

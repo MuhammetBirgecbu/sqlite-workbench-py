@@ -449,74 +449,50 @@ def alter_table(db: Database, old_name: str, new_table: TableDef) -> list[str]:
     """Change ``old_name`` into ``new_table`` while keeping its data.
 
     Columns are matched through :attr:`ColumnDef.original_name`; new columns get
-    their default value and removed columns are dropped. Returns a list of
-    warnings, e.g. for indexes that could not be recreated.
+    their default value and removed columns are dropped. If a dependent object cannot be restored, the change is rolled back.
     """
     build_create_table(new_table)  # raises ValueError before anything is touched
-    warnings: list[str] = []
+    q = quote_identifier
     old_columns = {c.name.lower() for c in table_columns(db, old_name)}
-    dependents = db.query(
-        "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? COLLATE NOCASE "
-        "AND type IN ('index', 'trigger') AND sql IS NOT NULL",
-        (old_name,),
-    )
-    fk_were_on = db.disable_foreign_keys_until_commit()
-    temp_name = "workbench_rebuild_tmp"  # names starting with "sqlite_" are reserved
-    temp_def = TableDef(temp_name, new_table.columns, new_table.without_rowid, new_table.strict,
-                        new_table.constraints)
-    copy_pairs = [
-        (col.name, col.original_name)
-        for col in new_table.columns
-        if col.original_name and col.original_name.lower() in old_columns and not col.is_generated
-    ]
+    pairs = [(c.name, c.original_name) for c in new_table.columns
+             if c.original_name and c.original_name.lower() in old_columns and not c.is_generated]
+    if not pairs and db.query_value(f"SELECT 1 FROM {q(old_name)} LIMIT 1"):
+        raise DatabaseError("Keep at least one original column to preserve existing rows.")
+    fk_on = db.disable_foreign_keys_until_commit()
     with db.savepoint("alter_table"):
-        db.execute("PRAGMA legacy_alter_table = ON")
+        legacy = db.query_value("PRAGMA legacy_alter_table")
         try:
-            db.execute(build_create_table(temp_def))
-            if copy_pairs:
-                new_cols = ", ".join(quote_identifier(n) for n, _ in copy_pairs)
-                old_cols = ", ".join(quote_identifier(o) for _, o in copy_pairs if o)
-                db.execute(
-                    f"INSERT INTO {quote_identifier(temp_name)} ({new_cols}) "
-                    f"SELECT {old_cols} FROM {quote_identifier(old_name)}"
-                )
-            db.execute(f"DROP TABLE {quote_identifier(old_name)}")
-            db.execute(
-                f"ALTER TABLE {quote_identifier(temp_name)} RENAME TO {quote_identifier(new_table.name)}"
-            )
-        finally:
+            # SQLite understands references in triggers, views, indexes and child tables.
             db.execute("PRAGMA legacy_alter_table = OFF")
-        renamed = {o.lower(): n for n, o in copy_pairs if o}
-        for obj_type, name, sql in dependents:
-            new_sql = _retarget_sql(sql, old_name, new_table.name, renamed)
-            try:
-                db.execute(new_sql)
-            except DatabaseError as exc:
-                warnings.append(f"Could not recreate {obj_type} {name!r}: {exc}")
-        if fk_were_on:
-            violations = db.query("PRAGMA foreign_key_check")
-            if violations:
-                raise DatabaseError(
-                    f"The change would break {len(violations)} foreign key reference(s); "
-                    "it was undone."
+            if old_name != new_table.name:
+                db.execute(f"ALTER TABLE {q(old_name)} RENAME TO {q(new_table.name)}")
+            table = q(new_table.name)
+            for name, old in pairs:
+                if name != old:
+                    db.execute(f"ALTER TABLE {table} RENAME COLUMN {q(old)} TO {q(name)}")
+            current = load_table_def(db, new_table.name)
+            if build_create_table(current) != build_create_table(new_table):
+                dependents = db.query(
+                    "SELECT sql FROM sqlite_master WHERE tbl_name = ? COLLATE NOCASE "
+                    "AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY rowid",
+                    (new_table.name,),
                 )
-    return warnings
-
-
-def _retarget_sql(sql: str, old_table: str, new_table: str, renamed: dict[str, str]) -> str:
-    """Rewrite an index/trigger definition for a renamed table and renamed columns."""
-    out: list[str] = []
-    after_on = False
-    for token in tokenize(sql, keep_comments=True):
-        text = token.text
-        if token.kind in ("word", "identifier"):
-            plain = unquote_identifier(text)
-            if after_on and plain.lower() == old_table.lower():
-                text = quote_identifier(new_table)
-                after_on = False
-            elif plain.lower() in renamed:
-                text = quote_identifier(renamed[plain.lower()])
-            if token.kind == "word" and token.text.upper() == "ON":
-                after_on = True
-        out.append(text)
-    return "".join(out)
+                temp = "workbench_rebuild_tmp"
+                temp_def = TableDef(temp, new_table.columns, new_table.without_rowid,
+                                    new_table.strict, new_table.constraints)
+                db.execute(build_create_table(temp_def))
+                if pairs:
+                    cols = ", ".join(q(name) for name, _ in pairs)
+                    db.execute(f"INSERT INTO {q(temp)} ({cols}) SELECT {cols} FROM {table}")
+                db.execute("PRAGMA legacy_alter_table = ON")
+                db.execute(f"DROP TABLE {table}")
+                db.execute(f"ALTER TABLE {q(temp)} RENAME TO {table}")
+                for (sql,) in dependents:
+                    db.execute(sql)  # Failure must roll back the entire rebuild.
+                for (view,) in db.query("SELECT name FROM sqlite_master WHERE type='view'"):
+                    db.execute(f"SELECT * FROM {q(view)} LIMIT 0")
+            if fk_on:
+                db.validate_commit()
+        finally:
+            db.execute(f"PRAGMA legacy_alter_table = {int(legacy)}")
+    return []

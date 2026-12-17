@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
 from PySide6.QtCore import QItemSelectionModel, QModelIndex, QPoint, Qt, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
@@ -10,7 +12,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
-    QMenu,
+    QMenu, QLineEdit,
     QMessageBox,
     QPushButton,
     QSpinBox,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from sqlite_workbench.models.table_model import TableModel
+from sqlite_workbench.ui.dialogs.record_dialog import RecordDialog
 from sqlite_workbench.ui.context import AppContext
 from sqlite_workbench.ui.filter_header import FilterHeader
 
@@ -37,6 +40,7 @@ class BrowseTab(QWidget):
         self.ctx = ctx
         self.model = TableModel(ctx.db)
         self._build_ui()
+        self.view.viewport().installEventFilter(self)
         self.model.error.connect(self._show_error)
         self.model.modified.connect(self._update_status)
         self.model.modelReset.connect(self._update_status)
@@ -49,32 +53,42 @@ class BrowseTab(QWidget):
     def _build_ui(self) -> None:
         style = self.style()
         self.table_combo = QComboBox()
-        self.table_combo.setMinimumWidth(220)
+        self.table_combo.setMinimumWidth(150)
         self.table_combo.currentIndexChanged.connect(self._on_table_selected)
         refresh = QToolButton()
         refresh.setIcon(style.standardIcon(QStyle.StandardPixmap.SP_BrowserReload))
-        refresh.setToolTip("Refresh the data in the selected table (F5)")
+        refresh.setToolTip(ui_text("Refresh the data in the selected table (F5)"))
         refresh.clicked.connect(self.reload)
+        refresh_action = QAction(ui_text("Refresh data"), self)
+        refresh_action.setShortcut("F5")
+        refresh_action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        refresh_action.triggered.connect(self.reload)
+        self.addAction(refresh_action)
         clear_filters = QToolButton()
         clear_filters.setIcon(style.standardIcon(QStyle.StandardPixmap.SP_DialogResetButton))
-        clear_filters.setToolTip("Clear all filters")
+        clear_filters.setToolTip(ui_text("Clear all filters"))
         clear_filters.clicked.connect(self.clear_filters)
 
-        self.add_button = QPushButton("New Record")
+        self.add_button = QPushButton(ui_text("New Record"))
+        self.add_button.setObjectName("primary")
         self.add_button.setToolTip("Insert a new record in the current table")
         self.add_button.clicked.connect(self.add_record)
-        self.duplicate_button = QPushButton("Duplicate Record")
+        self.duplicate_button = QPushButton(ui_text("Duplicate Record"))
         self.duplicate_button.clicked.connect(self.duplicate_record)
-        self.delete_button = QPushButton("Delete Record")
+        self.delete_button = QPushButton(ui_text("Delete Record"))
         self.delete_button.setToolTip("Delete the selected records")
         self.delete_button.clicked.connect(self.delete_records)
 
         top = QHBoxLayout()
-        top.addWidget(QLabel("Table:"))
+        top.addWidget(QLabel(ui_text("Table:")))
         top.addWidget(self.table_combo)
         top.addWidget(refresh)
         top.addWidget(clear_filters)
-        top.addStretch()
+        self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText(ui_text("Search all columns"))
+        self.search.textChanged.connect(self.model.search_all)
+        top.addWidget(self.search, 1)
         top.addWidget(self.add_button)
         top.addWidget(self.duplicate_button)
         top.addWidget(self.delete_button)
@@ -91,7 +105,7 @@ class BrowseTab(QWidget):
                                   | QAbstractItemView.EditTrigger.AnyKeyPressed)
         self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self._show_menu)
-        self.view.verticalHeader().setDefaultSectionSize(22)
+        self.view.verticalHeader().setDefaultSectionSize(28)
         self.header.filter_changed.connect(self._on_filter_changed)
         self.header.attach_scrollbar_signal(self.view.horizontalScrollBar().valueChanged)
         self.header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
@@ -99,7 +113,7 @@ class BrowseTab(QWidget):
             lambda current, _previous: self.current_cell_changed.emit(current))
         self.view.verticalScrollBar().valueChanged.connect(lambda _: self._update_status())
 
-        copy_action = QAction("Copy", self.view)
+        copy_action = QAction(ui_text("Copy"), self.view)
         copy_action.setShortcut(QKeySequence.StandardKey.Copy)
         copy_action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         copy_action.triggered.connect(self.copy_selection)
@@ -114,7 +128,7 @@ class BrowseTab(QWidget):
         self.goto_spin = QSpinBox()
         self.goto_spin.setMinimum(1)
         self.goto_spin.setMaximum(1)
-        go_button = QPushButton("Go to")
+        go_button = QPushButton(ui_text("Go to"))
         go_button.clicked.connect(lambda: self.go_to_row(self.goto_spin.value()))
         first = QToolButton()
         first.setIcon(style.standardIcon(QStyle.StandardPixmap.SP_MediaSkipBackward))
@@ -149,7 +163,7 @@ class BrowseTab(QWidget):
         self.table_combo.blockSignals(False)
         if current in names:
             self.table_combo.setCurrentText(current)
-            self.reload()
+            self._set_table(current)
         elif names:
             self.table_combo.setCurrentIndex(0)
             self._on_table_selected()
@@ -170,6 +184,7 @@ class BrowseTab(QWidget):
         self._set_table(self.table_combo.currentText() or None)
 
     def _set_table(self, name: str | None) -> None:
+        self.search.clear()
         self.model.set_table(name if self.ctx.db.is_open else None)
         self.header.set_column_count(self.model.columnCount())
         self.header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
@@ -189,6 +204,7 @@ class BrowseTab(QWidget):
 
     def clear_filters(self) -> None:
         """Remove all column filters."""
+        self.search.clear()
         self.header.clear_filters()
         self.model.filters = {}
         self.model.reload()
@@ -205,19 +221,27 @@ class BrowseTab(QWidget):
         if not self.ctx.db.is_open:
             self.table_combo.clear()
 
+    def eventFilter(self, watched, event):
+        from PySide6.QtCore import QEvent
+        if event.type() == QEvent.Type.Resize and watched == self.view.viewport():
+            self._update_status()
+        return super().eventFilter(watched, event)
+
     def _update_status(self) -> None:
         total = self.model.total_rows
         if total == 0:
-            self.status_label.setText("0 - 0 of 0")
+            self.status_label.setText("0 / 0")
         else:
             first = self.view.rowAt(0) + 1
             last_row = self.view.rowAt(self.view.viewport().height() - 1)
             last = (last_row + 1) if last_row >= 0 else self.model.rowCount()
-            self.status_label.setText(f"{max(first, 1)} - {last} of {total}")
+            if self.model.rowCount() and self.view.rowViewportPosition(self.model.rowCount()-1) < self.view.viewport().height():
+                last = self.model.rowCount()
+            self.status_label.setText(f"{max(first, 1)}–{last} / {total}")
         self.goto_spin.setMaximum(max(total, 1))
 
     def _show_error(self, message: str) -> None:
-        QMessageBox.warning(self, "Database error", message)
+        QMessageBox.warning(self, ui_text("Database error"), message)
 
     # ----------------------------------------------------------- actions
     def go_to_row(self, row_number: int) -> None:
@@ -233,14 +257,17 @@ class BrowseTab(QWidget):
 
     def ask_go_to_row(self) -> None:
         """Ask for a row number and jump there."""
-        number, ok = QInputDialog.getInt(self, "Go to row", "Row number:", 1, 1,
+        number, ok = QInputDialog.getInt(self, ui_text("Go to row"), ui_text("Row number:"), 1, 1,
                                          max(self.model.total_rows, 1))
         if ok:
             self.go_to_row(number)
 
     def add_record(self) -> None:
-        """Insert a new row with default values and select it."""
-        row = self.model.insert_row()
+        """Collect values before inserting so required columns are never left blank."""
+        dialog = RecordDialog(self.model, self)
+        if not dialog.exec():
+            return
+        row = dialog.row
         if row is not None:
             index = self.model.index(row, 0)
             self.view.setCurrentIndex(index)
@@ -258,7 +285,7 @@ class BrowseTab(QWidget):
         if not rows:
             return
         if len(rows) > 1:
-            answer = QMessageBox.question(self, "Delete records", f"Delete {len(rows)} records?")
+            answer = QMessageBox.question(self, "Delete records", ui_text("Delete {} records?").format(len(rows)))
             if answer != QMessageBox.StandardButton.Yes:
                 return
         self.model.delete_rows(rows)
@@ -295,19 +322,19 @@ class BrowseTab(QWidget):
     def _show_menu(self, pos: QPoint) -> None:
         index = self.view.indexAt(pos)
         menu = QMenu(self)
-        menu.addAction("Copy", self.copy_selection)
+        menu.addAction(ui_text("Copy"), self.copy_selection)
         if self.model.editable and index.isValid():
-            menu.addAction("Set as NULL", self.set_selection_null)
+            menu.addAction(ui_text("Set as NULL"), self.set_selection_null)
             menu.addSeparator()
-            menu.addAction("Duplicate Record", self.duplicate_record)
-            menu.addAction("Delete Record", self.delete_records)
+            menu.addAction(ui_text("Duplicate Record"), self.duplicate_record)
+            menu.addAction(ui_text("Delete Record"), self.delete_records)
         menu.addSeparator()
         if index.isValid():
             value = self.model.raw_value(index.row(), index.column())
             if not isinstance(value, bytes):
-                text = "NULL" if value is None else ("=" + str(value))
-                menu.addAction("Use as Filter", lambda: self._use_as_filter(index.column(), text))
-        menu.addAction("Clear Filters", self.clear_filters)
+                text = "NULL" if value is None else ("''" if value == "" else "=" + str(value))
+                menu.addAction(ui_text("Use as Filter"), lambda: self._use_as_filter(index.column(), text))
+        menu.addAction(ui_text("Clear Filters"), self.clear_filters)
         menu.exec(self.view.viewport().mapToGlobal(pos))
 
     def _use_as_filter(self, column: int, text: str) -> None:

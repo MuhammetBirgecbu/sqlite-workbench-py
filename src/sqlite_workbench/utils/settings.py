@@ -17,6 +17,14 @@ class Settings:
 
     # ----------------------------------------------------------- appearance
     @property
+    def language(self) -> str:
+        return str(self._qs.value("appearance/language", "tr"))
+
+    @language.setter
+    def language(self, value: str) -> None:
+        self._qs.setValue("appearance/language", value)
+
+    @property
     def theme(self) -> str:
         """``"light"`` or ``"dark"``."""
         return str(self._qs.value("appearance/theme", "light"))

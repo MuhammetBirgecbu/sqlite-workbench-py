@@ -175,6 +175,9 @@ class SqlEditor(QPlainTextEdit):
         selection.cursor.clearSelection()
         self.setExtraSelections([selection])
 
+    def clear_error(self) -> None:
+        self._highlight_current_line()
+
     def highlight_error(self, start: int, end: int) -> None:
         """Underline the text range of a statement that failed."""
         selection = QTextEdit.ExtraSelection()

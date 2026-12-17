@@ -1,0 +1,352 @@
+"""Data integrity cases reproduced during the demo review."""
+import os
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox
+from PySide6.QtCore import QSettings, Qt
+from sqlite_workbench.core.database import DatabaseError
+from sqlite_workbench.core.executor import execute_script, execute_statement
+from sqlite_workbench.core.exporters import export_sql, iter_sql_dump
+from sqlite_workbench.core.importers import CsvOptions, import_csv, import_sql_file
+from sqlite_workbench.core.pragmas import write_pragma
+from sqlite_workbench.core.sqlutils import split_statements
+from sqlite_workbench.core.table_builder import alter_table, load_table_def, ColumnDef
+from sqlite_workbench.models.table_model import TableModel
+from sqlite_workbench.ui.dialogs.record_dialog import RecordDialog
+from sqlite_workbench.ui.main_window import MainWindow
+from sqlite_workbench.utils.settings import Settings
+
+
+def test_reordered_csv(db, tmp_path):
+    path = tmp_path / "rows.csv"
+    path.write_text("age,id,name\n28,4,Deniz\n")
+    import_csv(db, path, "people", CsvOptions())
+    assert db.query("SELECT * FROM people WHERE id=4") == [(4, "Deniz", 28)]
+
+
+def test_unmatched_csv(db, tmp_path):
+    path = tmp_path / "rows.csv"
+    path.write_text("age,id,city\n28,4,Izmir\n")
+    with pytest.raises(DatabaseError):
+        import_csv(db, path, "people", CsvOptions())
+    assert not db.has_unsaved_changes
+
+
+def test_composite_key(db):
+    db.execute("CREATE TABLE t(a,b,v,PRIMARY KEY(a,b)) WITHOUT ROWID")
+    db.execute("INSERT INTO t VALUES(1,2,3),(5,3,2)")
+    model = TableModel(db)
+    model.set_table("t")
+    assert model.set_value(1, 0, 1)
+    assert model.set_value(1, 2, 99)
+    assert db.query("SELECT * FROM t ORDER BY b") == [(1,2,3),(1,3,99)]
+    assert model.delete_rows([1])
+    assert db.query("SELECT b FROM t") == [(2,)]
+
+
+@pytest.mark.parametrize("end", ["COMMIT", "END", "ROLLBACK"])
+def test_restore_after_sql(db, end):
+    db.disable_foreign_keys_until_commit()
+    db.execute("INSERT INTO people(name) VALUES('test')")
+    db.execute(end)
+    assert db.query_value("PRAGMA foreign_keys") == 1
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_recheck_before_commit(file_db, raw):
+    alter_table(file_db, "authors", load_table_def(file_db, "authors"))
+    file_db.execute("INSERT INTO books(title,author_id) VALUES('test',9999)")
+    with pytest.raises(DatabaseError):
+        file_db.execute("COMMIT") if raw else file_db.commit()
+    file_db.rollback()
+    assert file_db.query_value("PRAGMA foreign_keys") == 1
+
+
+def test_failed_rebuild(db):
+    table = load_table_def(db, "people")
+    table.column("age").not_null = True
+    with pytest.raises(DatabaseError):
+        alter_table(db, "people", table)
+    assert not db.has_unsaved_changes
+    assert db.query_value("PRAGMA foreign_keys") == 1
+
+
+def test_rename_parent(file_db):
+    table = load_table_def(file_db, "authors")
+    table.name = "writers"
+    alter_table(file_db, "authors", table)
+    assert file_db.query_value("SELECT count(*) FROM book_details") == 14
+    assert file_db.query("PRAGMA foreign_key_list(books)")[0][2] == "writers"
+
+
+def test_keyword_dependents(db):
+    db.execute('CREATE TABLE t(id, "index", "end")')
+    db.execute("CREATE INDEX ix ON t(id)")
+    db.execute("CREATE TRIGGER tg AFTER INSERT ON t BEGIN SELECT 1; END")
+    db.commit()
+    table = load_table_def(db, "t")
+    table.columns.append(ColumnDef("note", "TEXT"))
+    alter_table(db, "t", table)
+    assert db.query_value("SELECT count(*) FROM sqlite_master WHERE name IN ('ix','tg')") == 2
+
+
+def test_failed_dependency_is_atomic(db):
+    db.execute("CREATE INDEX ix ON people(age)")
+    db.commit()
+    table = load_table_def(db, "people")
+    table.columns.pop()
+    with pytest.raises(DatabaseError):
+        alter_table(db, "people", table)
+    assert db.query_value("SELECT age FROM people INDEXED BY ix WHERE age=54") == 54
+
+
+def test_dump_preamble(db, tmp_path):
+    path = tmp_path / "pre.sql"
+    path.write_text("PRAGMA foreign_keys=OFF; BEGIN; CREATE TABLE t(n); COMMIT;")
+    assert import_sql_file(db, path) == 1
+    db.rollback()
+    assert db.query_value("PRAGMA foreign_keys") == 1
+
+
+@pytest.mark.parametrize("via_editor", [True, False])
+def test_restore_existing(file_db, tmp_path, via_editor):
+    path = tmp_path / "backup.sql"
+    export_sql(file_db, path)
+    before = file_db.query("SELECT * FROM orders")
+    if via_editor:
+        assert all(r.ok for r in execute_script(file_db, path.read_text(encoding="utf-8")))
+    else:
+        import_sql_file(file_db, path)
+        file_db.commit()
+    assert file_db.query("SELECT * FROM orders") == before
+    assert file_db.query_value("SELECT count(*) FROM book_details") == 14
+    assert not file_db.query("PRAGMA foreign_key_check")
+
+
+def test_keep_schema(file_db):
+    script = "\n".join(iter_sql_dump(file_db, include_data=False, keep_old_schema=True))
+    assert all(r.ok for r in execute_script(file_db, script))
+
+
+def test_open_file_not_replaced(file_db):
+    with pytest.raises(DatabaseError):
+        file_db.create(file_db.path)
+    assert file_db.query_value("SELECT count(*) FROM books") == 14
+
+
+def test_fetch_error(db):
+    assert "overflow" in next(execute_script(db, "SELECT 1 UNION ALL SELECT abs(-9223372036854775808)")).error
+
+
+def test_result_cap(db):
+    result = execute_statement(db, next(iter(split_statements("SELECT * FROM people"))), max_rows=2)
+    assert result.truncated and len(result.rows) == 2
+
+
+def test_sync(db):
+    write_pragma(db, "synchronous", "NORMAL")
+    assert db.query_value("PRAGMA synchronous") == 1
+    assert not db.has_unsaved_changes
+
+
+def test_no_phantom(db):
+    with pytest.raises(DatabaseError):
+        db.execute("INSERT INTO people DEFAULT VALUES")
+    assert not db.has_unsaved_changes
+
+
+def test_paged_writes(db):
+    db.executemany("INSERT INTO people(name) VALUES(?)", [("x",)] * 3000)
+    m = TableModel(db)
+    m.set_table("people")
+    m.insert_record({"name":"abc"})
+    m.duplicate_row(0)
+    assert m.rowCount() == m.CHUNK_SIZE and m.total_rows == 3005
+
+
+@pytest.fixture
+def win(file_db, tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    path = file_db.path
+    file_db.close()
+    w = MainWindow(Settings(QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)))
+    assert w.open_database(str(path))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: pytest.fail(str(args[2])))
+    yield w
+    w.ctx.db.close()
+    w.deleteLater()
+    app.processEvents()
+
+
+def test_required_form(win):
+    win.browse_table("books")
+    form = RecordDialog(win.browse_tab.model)
+    with pytest.raises(ValueError):
+        form.values()
+    form.fields["title"].setText("Demo")
+    form.fields["author_id"].setCurrentIndex(1)
+    form.accept()
+    assert win.ctx.db.query("SELECT author_id,price FROM books WHERE title='Demo'") == [(1,0)]
+
+
+def test_blob_import(win, tmp_path, monkeypatch):
+    db = win.ctx.db
+    db.execute("CREATE TABLE strictfile(data BLOB) STRICT")
+    db.execute("INSERT INTO strictfile VALUES(NULL)")
+    model = TableModel(db)
+    model.set_table("strictfile")
+    dock = win.edit_cell_dock
+    dock.show_cell(model, model.index(0,0))
+    path = tmp_path / "a.svg"
+    path.write_bytes(b"<svg/>")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(path), ""))
+    dock.import_file()
+    assert db.query_value("SELECT data FROM strictfile") == b"<svg/>"
+
+
+def test_sql_errors(win):
+    t = win.sql_tab
+    ed = t.current_editor()
+    ed.setPlainText("SELECT 1; SELECT * FROM missing; SELECT 3;")
+    for _ in range(2):
+        t.execute_all()
+        assert "Total: 2 statement" in t.messages.toPlainText()
+        assert len(ed.extraSelections()) == 2
+    assert t.save_as_action.shortcuts()
+
+
+def test_plot_and_export(win, tmp_path, monkeypatch):
+    t = win.sql_tab
+    win.tabs.setCurrentWidget(t)
+    t.current_editor().setPlainText("SELECT month, revenue FROM sales_by_month")
+    t.execute_all()
+    p = win.plot_dock
+    p.x_combo.setCurrentIndex(1)
+    p.y_list.item(1).setCheckState(Qt.CheckState.Checked)
+    win.tabs.setCurrentWidget(win.browse_tab)
+    win.tabs.setCurrentWidget(t)
+    assert p.x_combo.currentIndex() == 1 and p._checked_y() == [1]
+    out = tmp_path / "r.csv"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(out), "CSV"))
+    t.export_results()
+    assert len(out.read_text(encoding="utf-8-sig").splitlines()) == 13
+
+
+def test_search(win):
+    win.browse_table("books")
+    win.browse_tab.search.setText("Animal Farm")
+    assert win.browse_tab.model.total_rows == 1
+    win.browse_tab.clear_filters()
+    assert win.browse_tab.model.total_rows == 14
+
+
+def test_diagram(win, tmp_path):
+    from sqlite_workbench.ui.dialogs.diagram import Diagram
+    d = Diagram(win.ctx)
+    assert len(d.nodes) == 6 and len(d.edges) == 4
+    edge = d.edges[0]
+    original = edge.path()
+    edge.child.moveBy(10, 15)
+    assert edge.path() != original
+    for ext in ("png", "svg", "pdf"):
+        p = tmp_path / ("schema." + ext)
+        d.export(p)
+        assert p.stat().st_size > 500
+
+
+def test_themes(win):
+    for theme in ("light", "dark"):
+        win.settings.theme = theme
+        win.apply_settings()
+        palette = win.palette()
+        assert abs(palette.text().color().lightness() - palette.base().color().lightness()) > 130
+
+
+def test_language(win, monkeypatch):
+    from sqlite_workbench.utils import i18n
+    monkeypatch.setattr(i18n, "_language", "tr")
+    assert i18n.label("Browse Data") == "Verilere göz at"
+    assert i18n.label("SELECT 1") == "SELECT 1"
+    win.settings.language = "en"
+    assert win.settings.language == "en"
+
+
+def test_backup(db, tmp_path):
+    from sqlite_workbench.core.database import Database
+    target = tmp_path / "snapshot.db"
+    db.backup(target)
+    other = Database()
+    other.open(target, read_only=True)
+    assert other.query_value("SELECT count(*) FROM people") == 3
+    other.close()
+    with pytest.raises(DatabaseError):
+        db.backup(target)
+    db.execute("DELETE FROM people")
+    with pytest.raises(DatabaseError):
+        db.backup(tmp_path / "pending.db")
+
+
+def test_bad_fk_dump(file_db, tmp_path):
+    src = tmp_path / "orphan.sql"
+    src.write_text("PRAGMA foreign_keys=OFF; INSERT INTO books(title,author_id) VALUES('oops',999);")
+    with pytest.raises(DatabaseError):
+        import_sql_file(file_db, src)
+    assert not file_db.has_unsaved_changes
+
+
+def test_storage(win, monkeypatch):
+    tab = win.pragmas_tab
+    tab.load()
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    tab._editors["auto_vacuum"].setCurrentText("FULL")
+    tab._editors["page_size"].setCurrentText("8192")
+    tab.save()
+    assert win.ctx.db.query_value("PRAGMA auto_vacuum") == 1
+    assert win.ctx.db.query_value("PRAGMA page_size") == 8192
+
+
+def test_index_menu(win, monkeypatch):
+    from sqlite_workbench.ui.tabs import structure_tab
+    tab = win.structure_tab
+    tree = tab.tree
+    item = tree.topLevelItem(1).child(0).child(0)
+    tree.setCurrentItem(item)
+    actions = []
+
+    class Menu(QMenu):
+        def exec(self, *args):
+            actions.extend(a.text() for a in self.actions())
+
+    monkeypatch.setattr(tree, "itemAt", lambda pos: item)
+    monkeypatch.setattr(structure_tab, "QMenu", Menu)
+    tab._show_menu(tree.visualItemRect(item).center())
+    assert "Browse Table" not in actions and "&Delete Index..." in actions
+
+
+def test_empty_filter_and_refresh(win, monkeypatch):
+    from sqlite_workbench.ui.tabs import browse_tab
+    from PySide6.QtGui import QAction
+    tab = win.browse_tab
+    win.browse_table("books")
+    model = tab.model
+    assert model.set_value(0,1,"")
+    idx = model.index(0,1)
+
+    class Menu(QMenu):
+        def exec(self, *args):
+            next(a for a in self.actions() if a.text()=="Use as Filter").trigger()
+
+    monkeypatch.setattr(tab.view,"indexAt",lambda pos:idx)
+    monkeypatch.setattr(browse_tab,"QMenu",Menu)
+    tab._show_menu(tab.view.visualRect(idx).center())
+    assert model.total_rows == 1 and model.raw_value(0,1) == ""
+    assert any(a.shortcut().toString()=="F5" for a in tab.findChildren(QAction))
+
+
+def test_csv_encoding(win):
+    from sqlite_workbench.ui.dialogs.export_dialog import ExportDialog, FORMAT_CSV
+    dialog = ExportDialog(win.ctx, FORMAT_CSV)
+    for encoding in ("utf-8-sig","utf-8","cp1254"):
+        dialog.encoding_combo.setCurrentText(encoding)
+        assert dialog._csv_options().encoding == encoding

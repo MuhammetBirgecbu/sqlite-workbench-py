@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
 from typing import Any
 
 from PySide6.QtWidgets import (
@@ -38,7 +40,7 @@ class PragmasTab(QWidget):
         for spec in PRAGMAS:
             editor = self._make_editor(spec)
             editor.setToolTip(spec.description)
-            label = QLabel(spec.label)
+            label = QLabel(ui_text(spec.label))
             label.setToolTip(f"PRAGMA {spec.name}: {spec.description}")
             form.addRow(label, editor)
             self._editors[spec.name] = editor
@@ -46,10 +48,10 @@ class PragmasTab(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setWidget(form_widget)
 
-        self.save_button = QPushButton("Save")
+        self.save_button = QPushButton(ui_text("Save"))
         self.save_button.setToolTip("Write the changed PRAGMA values to the database")
         self.save_button.clicked.connect(self.save)
-        self.undo_button = QPushButton("Undo")
+        self.undo_button = QPushButton(ui_text("Undo"))
         self.undo_button.setToolTip("Reload the current values from the database")
         self.undo_button.clicked.connect(self.load)
         buttons = QHBoxLayout()
@@ -135,12 +137,16 @@ class PragmasTab(QWidget):
         needs_commit = [n for n in changed if pragmas.PRAGMA_BY_NAME[n].outside_transaction]
         if needs_commit and self.ctx.db.has_unsaved_changes:
             answer = QMessageBox.question(
-                self, "Edit Pragmas",
+                self, ui_text("Edit Pragmas"),
                 "Setting " + ", ".join(needs_commit) + " requires writing all pending changes "
                 "to the database first. Do you want to write them now?")
             if answer != QMessageBox.StandardButton.Yes:
                 return
-            self.ctx.db.commit()
+            try:
+                self.ctx.db.commit()
+            except DatabaseError as exc:
+                QMessageBox.warning(self, ui_text("Write Changes"), str(exc))
+                return
         errors = []
         for name, value in changed.items():
             try:
@@ -148,5 +154,12 @@ class PragmasTab(QWidget):
             except (DatabaseError, PendingChangesError, ValueError) as exc:
                 errors.append(f"{name}: {exc}")
         if errors:
-            QMessageBox.warning(self, "Edit Pragmas", "\n".join(errors))
+            QMessageBox.warning(self, ui_text("Edit Pragmas"), "\n".join(errors))
+        if not errors and {"auto_vacuum", "page_size"} & changed.keys():
+            if QMessageBox.question(self, "Apply storage settings",
+                    "These settings may require rebuilding the database. Run VACUUM now?") == QMessageBox.StandardButton.Yes:
+                try:
+                    self.ctx.db.execute("VACUUM")
+                except DatabaseError as exc:
+                    QMessageBox.warning(self, "VACUUM", str(exc))
         self.load()

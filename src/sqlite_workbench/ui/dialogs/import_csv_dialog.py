@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
 import re
 from pathlib import Path
 
@@ -44,13 +46,13 @@ class ImportCsvDialog(QDialog):
         self.ctx = ctx
         self.path = path
         self.imported_rows = 0
-        self.setWindowTitle(f"Import CSV file - {Path(path).name}")
+        self.setWindowTitle(ui_text("Import CSV file") + " - " + Path(path).name)
         self.resize(760, 560)
 
         self.table_edit = QLineEdit(table_name_from_path(path))
-        self.header_check = QCheckBox("Column names in first line")
+        self.header_check = QCheckBox(ui_text("Column names in first line"))
         self.header_check.setChecked(True)
-        self.trim_check = QCheckBox("Trim fields")
+        self.trim_check = QCheckBox(ui_text("Trim fields"))
         self.trim_check.setChecked(True)
         self.separator_combo = QComboBox()
         self.separator_combo.setEditable(True)
@@ -66,11 +68,11 @@ class ImportCsvDialog(QDialog):
         self.separator_combo.setCurrentText(label)
 
         form = QFormLayout()
-        form.addRow("Table name:", self.table_edit)
+        form.addRow(ui_text("Table name:"), self.table_edit)
         form.addRow("", self.header_check)
-        form.addRow("Field separator:", self.separator_combo)
-        form.addRow("Quote character:", self.quote_combo)
-        form.addRow("Encoding:", self.encoding_combo)
+        form.addRow(ui_text("Field separator:"), self.separator_combo)
+        form.addRow(ui_text("Quote character:"), self.quote_combo)
+        form.addRow(ui_text("Encoding:"), self.encoding_combo)
         form.addRow("", self.trim_check)
         self.preview = QTableWidget()
         self.preview.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -126,7 +128,7 @@ class ImportCsvDialog(QDialog):
         if table.lower() in existing:
             answer = QMessageBox.question(
                 self, "Import CSV",
-                f"There is already a table named '{table}'. Append the records to it?")
+                ui_text("Append to existing table {}?").format(table))
             if answer != QMessageBox.StandardButton.Yes:
                 return
         try:

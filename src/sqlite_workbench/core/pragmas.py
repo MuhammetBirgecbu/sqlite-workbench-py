@@ -37,7 +37,7 @@ PRAGMAS: tuple[PragmaSpec, ...] = (
     PragmaSpec("synchronous", "Synchronous", "choice",
                "How often SQLite waits for data to reach the disk.",
                choices=("OFF", "NORMAL", "FULL", "EXTRA"),
-               number_names=("OFF", "NORMAL", "FULL", "EXTRA")),
+               number_names=("OFF", "NORMAL", "FULL", "EXTRA"), outside_transaction=True),
     PragmaSpec("auto_vacuum", "Auto Vacuum", "choice",
                "Reclaim free pages automatically (takes effect after VACUUM).",
                choices=("NONE", "FULL", "INCREMENTAL"),

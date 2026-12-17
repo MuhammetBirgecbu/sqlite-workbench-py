@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ class StatementResult:
     rows_affected: int = -1
     elapsed_ms: float = 0.0
     error: str | None = None
+    truncated: bool = False
 
     @property
     def ok(self) -> bool:
@@ -37,7 +39,7 @@ class StatementResult:
         if self.error:
             return f"Error: {self.error}"
         if self.returns_rows:
-            return f"{len(self.rows)} rows returned in {self.elapsed_ms:.0f} ms"
+            return f"{len(self.rows)} rows {'shown (limit reached)' if self.truncated else 'returned'} in {self.elapsed_ms:.0f} ms"
         if self.rows_affected >= 0:
             return (f"Execution finished without errors. Result: query executed successfully. "
                     f"Took {self.elapsed_ms:.0f} ms, {self.rows_affected} rows affected")
@@ -52,10 +54,14 @@ def execute_statement(db: Database, statement: Statement, max_rows: int | None =
         cursor = db.execute(statement.text, source=SOURCE_USER)
         if cursor.description:
             result.columns = [d[0] for d in cursor.description]
-            result.rows = cursor.fetchall() if max_rows is None else cursor.fetchmany(max_rows)
+            result.rows = cursor.fetchall() if max_rows is None else cursor.fetchmany(max_rows + 1)
+            if max_rows is not None and len(result.rows) > max_rows:
+                result.truncated = True
+                result.rows.pop()
+                cursor.close()
         else:
             result.rows_affected = cursor.rowcount
-    except DatabaseError as exc:
+    except (DatabaseError, sqlite3.Error, OverflowError) as exc:
         result.error = str(exc)
     result.elapsed_ms = (time.perf_counter() - start) * 1000.0
     return result

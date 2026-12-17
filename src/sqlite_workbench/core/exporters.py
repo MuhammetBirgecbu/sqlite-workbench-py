@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import csv
 import json
+import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -127,6 +128,11 @@ def parents_first(db: Database, tables: list[str]) -> list[str]:
     return ordered
 
 
+def _keep_existing(sql: str) -> str:
+    return re.sub(r"^(CREATE\s+(?:UNIQUE\s+)?(?:TABLE|VIEW|INDEX|TRIGGER))\b(?!\s+IF\s+NOT\s+EXISTS)",
+                  r"\1 IF NOT EXISTS", sql, count=1, flags=re.I)
+
+
 def iter_sql_dump(db: Database, tables: list[str] | None = None, include_schema: bool = True,
                   include_data: bool = True, keep_old_schema: bool = False) -> Iterator[str]:
     """Yield the lines of an SQL dump (like the original "Export to SQL file").
@@ -137,14 +143,19 @@ def iter_sql_dump(db: Database, tables: list[str] | None = None, include_schema:
     selected = parents_first(db, table_names(db) if tables is None else tables)
     lower = {t.lower() for t in selected}
     yield "BEGIN TRANSACTION;"
+    yield "PRAGMA defer_foreign_keys = ON;"
+    if include_schema and not keep_old_schema:
+        if tables is None:
+            for (name,) in db.query("SELECT name FROM sqlite_master WHERE type='view'"):
+                yield f"DROP VIEW IF EXISTS {quote_identifier(name)};"
+        for name in reversed(selected):
+            yield f"DROP TABLE IF EXISTS {quote_identifier(name)};"
     for table in selected:
         if include_schema:
             sql = db.query_value("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,))
             if keep_old_schema and sql:
                 # Keep a table that already exists in the target database.
-                sql = sql.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1)
-            elif not keep_old_schema:
-                yield f"DROP TABLE IF EXISTS {quote_identifier(table)};"
+                sql = _keep_existing(sql)
             if sql:
                 yield sql.rstrip(";") + ";"
         if include_data:
@@ -165,7 +176,7 @@ def iter_sql_dump(db: Database, tables: list[str] | None = None, include_schema:
                 continue
             if obj_type != "view" and tbl_name.lower() not in lower:
                 continue
-            yield sql.rstrip(";") + ";"
+            yield (_keep_existing(sql) if keep_old_schema else sql).rstrip(";") + ";"
     yield "COMMIT;"
 
 

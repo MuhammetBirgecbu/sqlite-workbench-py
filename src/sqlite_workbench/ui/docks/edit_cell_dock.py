@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
 import json
 from pathlib import Path
 from typing import Any
@@ -59,7 +61,7 @@ class EditCellDock(QDockWidget):
     """Shows the current cell of the Browse Data grid (or a query result, read-only)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Edit Cell", parent)
+        super().__init__(ui_text("Edit Cell"), parent)
         self.setObjectName("EditCellDock")
         self._model: Any = None
         self._index = QModelIndex()
@@ -67,15 +69,15 @@ class EditCellDock(QDockWidget):
         self._dirty = False
 
         self.mode_combo = QComboBox()
-        self.mode_combo.addItems(["Text", "Binary", "Image", "JSON"])
+        self.mode_combo.addItems([ui_text("Text"), ui_text("Binary"), ui_text("Image"), "JSON"])
         self.mode_combo.currentIndexChanged.connect(self._show_value)
-        self.import_button = QPushButton("Import")
+        self.import_button = QPushButton(ui_text("Import"))
         self.import_button.setToolTip("Load the cell content from a file")
         self.import_button.clicked.connect(self.import_file)
-        self.export_button = QPushButton("Export")
+        self.export_button = QPushButton(ui_text("Export"))
         self.export_button.setToolTip("Save the cell content to a file")
         self.export_button.clicked.connect(self.export_file)
-        self.null_button = QPushButton("Set as NULL")
+        self.null_button = QPushButton(ui_text("Set as NULL"))
         self.null_button.clicked.connect(self.set_null)
 
         fixed = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
@@ -96,12 +98,12 @@ class EditCellDock(QDockWidget):
             self.stack.addWidget(widget)
 
         self.info_label = QLabel()
-        self.apply_button = QPushButton("Apply")
+        self.apply_button = QPushButton(ui_text("Apply"))
         self.apply_button.setToolTip("Write the edited value to the cell")
         self.apply_button.clicked.connect(self.apply)
 
         top = QHBoxLayout()
-        top.addWidget(QLabel("Mode:"))
+        top.addWidget(QLabel(ui_text("Mode:")))
         top.addWidget(self.mode_combo)
         top.addStretch()
         top.addWidget(self.import_button)
@@ -189,16 +191,16 @@ class EditCellDock(QDockWidget):
     def _update_info(self) -> None:
         value = self._value
         if not self._index.isValid():
-            self.info_label.setText("No cell selected")
+            self.info_label.setText(ui_text("No cell selected"))
         elif value is None:
-            self.info_label.setText("Type of data currently in cell: NULL")
+            self.info_label.setText("NULL")
         elif isinstance(value, bytes):
-            kind = "Image" if looks_like_image(value) else "Binary"
-            self.info_label.setText(f"Type of data currently in cell: {kind}, {len(value)} bytes")
+            kind = ui_text("Image") if looks_like_image(value) else ui_text("Binary")
+            self.info_label.setText(f"{kind}, {len(value)} bytes")
         elif isinstance(value, (int, float)):
-            self.info_label.setText(f"Type of data currently in cell: {type(value).__name__.capitalize()}")
+            self.info_label.setText(f"{type(value).__name__.capitalize()}")
         else:
-            self.info_label.setText(f"Type of data currently in cell: Text, {len(value)} characters")
+            self.info_label.setText(ui_text("Text") + f" · {len(value)}")
         if self._dirty:
             self.info_label.setText(self.info_label.text() + "  (edited, press Apply)")
 
@@ -226,7 +228,7 @@ class EditCellDock(QDockWidget):
         try:
             value = self._edited_value()
         except ValueError as exc:
-            QMessageBox.warning(self, "Edit Cell", f"The value is not valid: {exc}")
+            QMessageBox.warning(self, ui_text("Edit Cell"), f"The value is not valid: {exc}")
             return
         self._write(value)
 
@@ -250,6 +252,9 @@ class EditCellDock(QDockWidget):
                 text = data.decode("utf-8")
                 value: Any = text if "\x00" not in text else data
             except UnicodeDecodeError:
+                value = data
+            column = self._model.columns[self._index.column()]
+            if self.mode_combo.currentIndex() in (MODE_HEX, MODE_IMAGE) or column.type.upper() == "BLOB":
                 value = data
             self._write(value)
 

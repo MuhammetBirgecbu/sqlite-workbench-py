@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
 import re
 
 from PySide6.QtCore import Qt
@@ -40,9 +42,9 @@ from sqlite_workbench.utils.sql_highlighter import SqlHighlighter
 
 # Grid columns
 NAME, TYPE, NN, PK, AI, UNIQUE, DEFAULT, CHECK, COLLATE, FOREIGN_KEY = range(10)
-HEADERS = ["Name", "Type", "NN", "PK", "AI", "U", "Default", "Check", "Collation", "Foreign Key"]
-TOOLTIPS = ["Column name", "Data type", "Not null", "Primary key", "Autoincrement", "Unique",
-            "Default value", "Check constraint", "Collation", "Foreign key: table(column) [clause]"]
+HEADERS = [ui_text("Name"), ui_text("Type"), "NN", "PK", "AI", "U", ui_text("Default"), ui_text("Check"), ui_text("Collation"), ui_text("Foreign Key")]
+TOOLTIPS = ["Column name", "Data type", "Not null", "Primary key", "Autoincrement", ui_text("Unique"),
+            "Default value", "Check constraint", ui_text("Collation"), "Foreign key: table(column) [clause]"]
 CHECKBOX_COLUMNS = (NN, PK, AI, UNIQUE)
 COLLATIONS = ("", "BINARY", "NOCASE", "RTRIM")
 _FK_RE = re.compile(r'^\s*("(?:[^"]|"")+"|[^\s(]+)\s*(?:\(\s*("(?:[^"]|"")+"|[^)\s]+)\s*\))?\s*(.*)$')
@@ -78,7 +80,7 @@ class TableDialog(QDialog):
         self.original_name = table
         self._extra_constraints: list[str] = []
         self._updating = False
-        self.setWindowTitle(f"Edit table definition - {table}" if table else "Edit table definition")
+        self.setWindowTitle(ui_text("Edit table definition") + " - " + table if table else ui_text("Edit table definition"))
         self.resize(980, 620)
         self._build_ui()
         if table:
@@ -91,25 +93,25 @@ class TableDialog(QDialog):
     # ------------------------------------------------------------- UI
     def _build_ui(self) -> None:
         self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("Table name")
+        self.name_edit.setPlaceholderText(ui_text("Table name"))
         self.name_edit.textChanged.connect(self.update_preview)
-        self.without_rowid = QCheckBox("Without Rowid")
+        self.without_rowid = QCheckBox(ui_text("Without Rowid"))
         self.without_rowid.toggled.connect(self.update_preview)
-        self.strict = QCheckBox("Strict")
+        self.strict = QCheckBox(ui_text("Strict"))
         self.strict.toggled.connect(self.update_preview)
         top = QHBoxLayout()
-        top.addWidget(QLabel("Table:"))
+        top.addWidget(QLabel(ui_text("Table:")))
         top.addWidget(self.name_edit, 1)
         top.addWidget(self.without_rowid)
         top.addWidget(self.strict)
 
-        add = QPushButton("Add")
+        add = QPushButton(ui_text("Add"))
         add.clicked.connect(lambda: self.add_column())
-        remove = QPushButton("Remove")
+        remove = QPushButton(ui_text("Remove"))
         remove.clicked.connect(self.remove_column)
-        up = QPushButton("Move up")
+        up = QPushButton(ui_text("Move up"))
         up.clicked.connect(lambda: self.move_column(-1))
-        down = QPushButton("Move down")
+        down = QPushButton(ui_text("Move down"))
         down.clicked.connect(lambda: self.move_column(1))
         buttons_row = QHBoxLayout()
         for button in (add, remove, up, down):
@@ -308,10 +310,10 @@ class TableDialog(QDialog):
             else:
                 warnings = self._alter(table)
         except (DatabaseError, ValueError) as exc:
-            QMessageBox.warning(self, "Edit table definition", f"Error: {exc}")
+            QMessageBox.warning(self, ui_text("Edit table definition"), f"Error: {exc}")
             return
         if warnings:
-            QMessageBox.information(self, "Edit table definition", "\n".join(warnings))
+            QMessageBox.information(self, ui_text("Edit table definition"), "\n".join(warnings))
         super().accept()
 
     def _alter(self, table: TableDef) -> list[str]:
@@ -319,9 +321,8 @@ class TableDialog(QDialog):
             return alter_table(self.ctx.db, self.original_name or "", table)
         except PendingChangesError:
             answer = QMessageBox.question(
-                self, "Edit table definition",
-                "To modify this table, foreign key checks have to be switched off, which is only "
-                "possible without pending changes.\n\nWrite all pending changes now?")
+                self, ui_text("Edit table definition"),
+                ui_text("Write pending changes before modifying this table?"))
             if answer != QMessageBox.StandardButton.Yes:
                 raise DatabaseError("The table was not modified.") from None
             self.ctx.db.commit()

@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
+import csv
+import json
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QModelIndex, Qt, Signal
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QFileDialog,
     QMessageBox,
     QPlainTextEdit,
-    QSplitter,
+    QSplitter, QProgressDialog,
     QStyle,
     QTableView,
     QTabWidget,
@@ -53,13 +58,13 @@ class SqlTab(QWidget):
         style = self.style()
         toolbar = QToolBar()
         self.open_action = QAction(style.standardIcon(QStyle.StandardPixmap.SP_DialogOpenButton),
-                                   "Open SQL file", self)
+                                   ui_text("Open SQL file"), self)
         self.open_action.setToolTip("Open a .sql file in a new tab")
         self.open_action.triggered.connect(self.open_file)
         self.save_action = QAction(style.standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton),
-                                   "Save SQL file", self)
+                                   ui_text("Save SQL file"), self)
         self.save_action.triggered.connect(self.save_file)
-        self.save_as_action = QAction("Save SQL file as...", self)
+        self.save_as_action = QAction(ui_text("Save SQL file as..."), self)
         self.save_as_action.triggered.connect(lambda: self.save_file(save_as=True))
         self.execute_all_action = QAction(style.standardIcon(QStyle.StandardPixmap.SP_MediaPlay),
                                           "Execute all/selected SQL", self)
@@ -72,7 +77,7 @@ class SqlTab(QWidget):
         self.execute_line_action.setShortcut(QKeySequence("Shift+F5"))
         self.execute_line_action.setToolTip("Execute the statement at the cursor [Shift+F5]")
         self.execute_line_action.triggered.connect(self.execute_current)
-        new_tab_action = QAction(style.standardIcon(QStyle.StandardPixmap.SP_FileIcon), "Open tab", self)
+        new_tab_action = QAction(style.standardIcon(QStyle.StandardPixmap.SP_FileIcon), ui_text("Open tab"), self)
         new_tab_action.setShortcut(QKeySequence("Ctrl+T"))
         new_tab_action.triggered.connect(lambda: self.new_tab())
         for action in (self.open_action, self.save_action, self.save_as_action, new_tab_action,
@@ -83,8 +88,18 @@ class SqlTab(QWidget):
         toolbar.addAction(self.open_action)
         toolbar.addAction(self.save_action)
         toolbar.addSeparator()
+        self.save_as_action.setShortcut("Ctrl+Shift+S")
+        toolbar.addAction(self.save_as_action)
+        toolbar.addSeparator()
+        self.execute_all_action.setIcon(QIcon())
+        self.execute_line_action.setIcon(QIcon())
+        self.execute_all_action.setText(ui_text("▶ Run"))
+        self.execute_line_action.setText(ui_text("Current"))
         toolbar.addAction(self.execute_all_action)
         toolbar.addAction(self.execute_line_action)
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toolbar.addAction(ui_text("Query plan"), self.explain)
+        toolbar.addAction(ui_text("Export results"), self.export_results)
 
         self.editor_tabs = QTabWidget()
         self.editor_tabs.setTabsClosable(True)
@@ -92,11 +107,17 @@ class SqlTab(QWidget):
         self.editor_tabs.tabCloseRequested.connect(self.close_tab)
 
         self.result_view = QTableView()
+        copy = QAction(ui_text("Copy with headers"), self.result_view)
+        copy.setShortcut("Ctrl+C")
+        copy.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        copy.triggered.connect(self.copy_results)
+        self.result_view.addAction(copy)
+        self.result_view.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
         self.result_view.setModel(self.result_model)
         self.result_view.setAlternatingRowColors(True)
         self.result_view.setSortingEnabled(True)
         self.result_view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.result_view.verticalHeader().setDefaultSectionSize(22)
+        self.result_view.verticalHeader().setDefaultSectionSize(26)
         self.result_view.selectionModel().currentChanged.connect(
             lambda current, _previous: self.current_cell_changed.emit(current))
 
@@ -197,7 +218,7 @@ class SqlTab(QWidget):
     # ------------------------------------------------------------ files
     def open_file(self) -> None:
         """Load a .sql file into a new tab."""
-        path, _ = QFileDialog.getOpenFileName(self, "Open SQL file", self.ctx.settings.default_directory,
+        path, _ = QFileDialog.getOpenFileName(self, ui_text("Open SQL file"), self.ctx.settings.default_directory,
                                               "SQL files (*.sql);;Text files (*.txt);;All files (*)")
         if path:
             text = Path(path).read_text(encoding="utf-8", errors="replace")
@@ -215,7 +236,7 @@ class SqlTab(QWidget):
         editor = self.current_editor()
         path = editor.property("file_path")
         if save_as or not path:
-            path, _ = QFileDialog.getSaveFileName(self, "Save SQL file", self.ctx.settings.default_directory,
+            path, _ = QFileDialog.getSaveFileName(self, ui_text("Save SQL file"), self.ctx.settings.default_directory,
                                                   "SQL files (*.sql);;All files (*)")
             if not path:
                 return
@@ -227,6 +248,48 @@ class SqlTab(QWidget):
         editor.document().setModified(False)
 
     # -------------------------------------------------------- execution
+    def copy_results(self) -> None:
+        cells = {(idx.row(), idx.column()) for idx in self.result_view.selectedIndexes()}
+        if not cells:
+            return
+        columns = sorted({c for _, c in cells})
+        lines = ["\t".join(self.result_model.columns[c] for c in columns)]
+        for r in sorted({r for r, _ in cells}):
+            lines.append("\t".join(str(self.result_model.raw_value(r, c)) if (r, c) in cells else ""
+                                   for c in columns))
+        QApplication.clipboard().setText("\n".join(lines))
+
+    def export_results(self) -> None:
+        model = self.result_model
+        if not model.columns:
+            QMessageBox.information(self, ui_text("Export"), ui_text("Run a query first."))
+            return
+        path, fmt = QFileDialog.getSaveFileName(self, "Export visible result set", "results.csv",
+                                                 "CSV (*.csv);;JSON (*.json)")
+        if not path:
+            return
+        cols = model.columns
+        rows = [[model.raw_value(i, j) for j in range(len(cols))] for i in range(model.rowCount())]
+        try:
+            if path.lower().endswith(".json") or (not Path(path).suffix and fmt.startswith("JSON")):
+                if len(set(cols)) != len(cols):
+                    raise ValueError("Use unique column aliases before exporting JSON.")
+                Path(path).write_text(json.dumps([dict(zip(cols, r)) for r in rows], ensure_ascii=False,
+                                                 indent=2, default=lambda b: b.hex()), encoding="utf-8")
+            else:
+                with open(path, "w", encoding="utf-8-sig", newline="") as handle:
+                    writer = csv.writer(handle)
+                    writer.writerow(cols)
+                    writer.writerows(rows)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, ui_text("Export"), str(exc))
+
+    def explain(self) -> None:
+        editor = self.current_editor()
+        stmt = statement_at(editor.toPlainText(), editor.textCursor().position())
+        if stmt:
+            self._run(editor, [Statement("EXPLAIN QUERY PLAN " + stmt.text, stmt.start, stmt.end)])
+
     def execute_all(self) -> None:
         """Run the selection, or the whole editor when nothing is selected."""
         editor = self.current_editor()
@@ -247,19 +310,42 @@ class SqlTab(QWidget):
 
     def _run(self, editor: SqlEditor, statements: list[Statement]) -> None:
         if not self.ctx.db.is_open:
-            QMessageBox.information(self, "Execute SQL", "Open or create a database first.")
+            QMessageBox.information(self, ui_text("Execute SQL"), "Open or create a database first.")
             return
         if not statements:
-            self.messages.setPlainText("Nothing to execute.")
+            self.messages.setPlainText(ui_text("Nothing to execute."))
             return
         self.messages.clear()
         last_rows: StatementResult | None = None
         schema_changed = data_changed = False
         total_ms = 0.0
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        editor.clear_error()
+        attempted = 0
+        progress = QProgressDialog(ui_text("Executing SQL…"), ui_text("Stop"), 0, 0, self)
+        progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+        progress.setMinimumDuration(500)
+        start = time.monotonic()
+        last = start
+
+        def cancelled():
+            nonlocal last
+            now = time.monotonic()
+            if now - start > 0.5 and now - last > 0.05:
+                last = now
+                if not progress.wasCanceled():
+                    progress.show()
+                    QApplication.processEvents()
+            return int(progress.wasCanceled())
+
+        connection = self.ctx.db.connection
+        connection.set_progress_handler(cancelled, 5000)
         try:
             for statement in statements:
-                result = execute_statement(self.ctx.db, statement)
+                if cancelled():
+                    self.messages.appendPlainText(ui_text("Stopped."))
+                    break
+                attempted += 1
+                result = execute_statement(self.ctx.db, statement, max_rows=10000)
                 total_ms += result.elapsed_ms
                 keyword = first_keyword(statement.text)
                 if result.ok:
@@ -272,7 +358,9 @@ class SqlTab(QWidget):
                     editor.highlight_error(statement.start, statement.end)
                     break
         finally:
-            QApplication.restoreOverrideCursor()
+            connection.set_progress_handler(None, 0)
+            progress.close()
+            progress.deleteLater()
         # Show rows in the order the query returned them until a header is clicked.
         self.result_view.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         if last_rows is not None:
@@ -280,7 +368,7 @@ class SqlTab(QWidget):
             self.result_view.resizeColumnsToContents()
         else:
             self.result_model.set_result([], [])
-        self.messages.appendPlainText(f"\nTotal: {len(statements)} statement(s), {total_ms:.0f} ms")
+        self.messages.appendPlainText(ui_text("\nTotal: {} statement(s), {:.0f} ms").format(attempted, total_ms))
         if schema_changed:
             self.ctx.refresh_schema()
         elif data_changed:
@@ -290,4 +378,9 @@ class SqlTab(QWidget):
         sql = " ".join(result.statement.text.split())
         if len(sql) > 200:
             sql = sql[:200] + "…"
-        self.messages.appendPlainText(f"{result.message()}\nAt line: {sql}\n")
+        message = result.message()
+        if result.returns_rows and result.ok:
+            message = ui_text("{} rows in {:.0f} ms").format(len(result.rows), result.elapsed_ms)
+            if result.truncated:
+                message += ui_text(" (display limited to 10,000 rows)")
+        self.messages.appendPlainText(f"{message}\n{sql}\n")

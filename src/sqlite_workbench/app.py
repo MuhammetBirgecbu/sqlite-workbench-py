@@ -18,6 +18,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationVersion(__version__)
 
     # Imported here so that tools can import this module without loading the whole UI.
+    from sqlite_workbench.utils.i18n import configure
+    configure(app)
     from sqlite_workbench.ui.main_window import MainWindow
     from sqlite_workbench.utils.settings import Settings
     from sqlite_workbench.utils.themes import apply_theme

@@ -10,7 +10,7 @@ from pathlib import Path
 from sqlite_workbench.core.database import Database, DatabaseError
 from sqlite_workbench.core.executor import execute_script
 from sqlite_workbench.core.schema import object_type, table_columns
-from sqlite_workbench.core.sqlutils import first_keyword, quote_identifier, split_statements
+from sqlite_workbench.core.sqlutils import first_keyword, quote_identifier, split_statements, tokenize
 
 
 @dataclass
@@ -139,6 +139,11 @@ def import_csv(db: Database, path: str | Path, table: str, options: CsvOptions) 
                 raise DatabaseError(
                     f"The table {table!r} has {len(target)} columns but the file has {len(header)}."
                 )
+            if options.has_header:
+                by_name = {c.name.lower(): c for c in target}
+                if {h.lower() for h in header} != set(by_name):
+                    raise DatabaseError("CSV header must match the column names of the target table.")
+                target = [by_name[h.lower()] for h in header]
             target_cols = [c.name for c in target]
             types = [c.type.upper() if c.type.upper() in ("INTEGER", "REAL") else "TEXT" for c in target]
         placeholders = ", ".join("?" for _ in target_cols)
@@ -159,7 +164,7 @@ def import_sql_file(db: Database, path: str | Path, encoding: str = "utf-8") -> 
     Transaction statements in the file (``BEGIN``/``COMMIT``) are skipped so the
     import can still be reverted. Returns the number of executed statements.
     """
-    script = Path(path).read_text(encoding=encoding, errors="replace")
+    script = Path(path).read_text(encoding=encoding).lstrip("\ufeff")
     count = 0
     with db.savepoint("import_sql"):
         # Rows of self-referencing tables may come in any order: check the keys at commit.
@@ -168,11 +173,23 @@ def import_sql_file(db: Database, path: str | Path, encoding: str = "utf-8") -> 
             if not result.ok:
                 raise DatabaseError(f"Import failed at statement {count + 1}: {result.error}")
             count += 1
+        if db.query_value("PRAGMA foreign_keys") and db.query("PRAGMA foreign_key_check"):
+            raise DatabaseError("Import would introduce foreign key violations.")
     return count
 
 
 def _without_transaction_statements(script: str) -> str:
     """Remove BEGIN/COMMIT/END TRANSACTION statements from a script."""
-    kept = [s.text for s in split_statements(script)
-            if first_keyword(s.text) not in ("BEGIN", "COMMIT", "END")]
+    kept = []
+    for stmt in split_statements(script):
+        keyword = first_keyword(stmt.text)
+        if keyword in ("BEGIN", "COMMIT", "END"):
+            continue
+        if keyword in ("ROLLBACK", "RELEASE", "SAVEPOINT"):
+            raise DatabaseError("Nested transaction controls are not supported in imports.")
+        if keyword == "PRAGMA":
+            words = [t.text.lower() for t in tokenize(stmt.text) if t.kind == "word"]
+            if words[1:2] == ["foreign_keys"]:
+                continue  # defer checks, never turn them off for the entire connection
+        kept.append(stmt.text)
     return "\n".join(t if t.rstrip().endswith(";") else t + ";" for t in kept)

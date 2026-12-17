@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
 from typing import Any
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
@@ -22,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 PLOT_TYPES = ("Line", "Scatter", "Bar")
-ROW_NUMBER = "<row number>"
+ROW_NUMBER = ui_text("<row number>")
 
 
 def to_number(value: Any) -> float | None:
@@ -43,18 +45,20 @@ class PlotDock(QDockWidget):
     """Choose an X column and one or more Y columns, then draw a chart."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Plot", parent)
+        super().__init__(ui_text("Plot"), parent)
         self.setObjectName("PlotDock")
         self._model: Any = None
+        self._selection = {}
+        self._source = None
 
         self.x_combo = QComboBox()
         self.y_list = QListWidget()
         self.y_list.setMaximumHeight(110)
         self.type_combo = QComboBox()
-        self.type_combo.addItems(PLOT_TYPES)
-        draw_button = QPushButton("Draw")
+        self.type_combo.addItems([ui_text(kind) for kind in PLOT_TYPES])
+        draw_button = QPushButton(ui_text("Draw"))
         draw_button.clicked.connect(self.draw)
-        save_button = QPushButton("Save image...")
+        save_button = QPushButton(ui_text("Save image..."))
         save_button.clicked.connect(self.save_image)
         for widget in (self.x_combo, self.type_combo):
             widget.currentIndexChanged.connect(lambda _i: self.draw())
@@ -62,9 +66,9 @@ class PlotDock(QDockWidget):
 
         options = QWidget()
         form = QFormLayout(options)
-        form.addRow("X axis:", self.x_combo)
-        form.addRow("Y axis:", self.y_list)
-        form.addRow("Type:", self.type_combo)
+        form.addRow(ui_text("X axis:"), self.x_combo)
+        form.addRow(ui_text("Y axis:"), self.y_list)
+        form.addRow(ui_text("Type:"), self.type_combo)
         buttons = QHBoxLayout()
         buttons.addWidget(draw_button)
         buttons.addWidget(save_button)
@@ -86,23 +90,27 @@ class PlotDock(QDockWidget):
 
     def set_model(self, model: Any) -> None:
         """Use the columns of a TableModel or ResultModel as the data source."""
+        if self._source is not None:
+            self._selection[self._source] = (self.x_combo.currentIndex(), self._checked_y())
         self._model = model
         names = self._column_names()
+        self._source = (getattr(model, "table", None), tuple(names))
+        x, checked = self._selection.get(self._source, (0, []))
         self.x_combo.blockSignals(True)
         self.y_list.blockSignals(True)
         self.x_combo.clear()
         self.x_combo.addItem(ROW_NUMBER)
         self.x_combo.addItems(names)
+        self.x_combo.setCurrentIndex(x)
         self.y_list.clear()
-        for name in names:
+        for i, name in enumerate(names):
             item = QListWidgetItem(name)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Unchecked)
+            item.setCheckState(Qt.CheckState.Checked if i in checked else Qt.CheckState.Unchecked)
             self.y_list.addItem(item)
         self.x_combo.blockSignals(False)
         self.y_list.blockSignals(False)
-        self.figure.clear()
-        self.canvas.draw_idle()
+        self.draw()
 
     def _column_names(self) -> list[str]:
         if self._model is None:
@@ -117,15 +125,27 @@ class PlotDock(QDockWidget):
     def draw(self) -> None:
         """Redraw the chart from the current selection."""
         self.figure.clear()
+        dark = self.palette().window().color().lightness() < 128
+        ink = "#dce6f8" if dark else "#263550"
+        background = "#192536" if dark else "#ffffff"
+        self.figure.set_facecolor(background)
         y_columns = self._checked_y()
         if self._model is None or not y_columns or not self.isVisible():
             self.canvas.draw_idle()
             return
         axes = self.figure.add_subplot(111)
+        axes.set_facecolor(background)
+        axes.tick_params(colors=ink, labelsize=8)
+        axes.xaxis.label.set_color(ink)
+        axes.yaxis.label.set_color(ink)
+        for spine in axes.spines.values():
+            spine.set_visible(False)
+        axes.set_prop_cycle(color=["#29b8ab", "#638bf8", "#ff9f55", "#bd82ef"])
         x_index = self.x_combo.currentIndex() - 1  # -1 = row number
         x_raw = self._model.column_values(x_index) if x_index >= 0 else None
         names = self._column_names()
-        kind = self.type_combo.currentText()
+        kind = PLOT_TYPES[self.type_combo.currentIndex()]
+        numeric_x = True
         for position, column in enumerate(y_columns):
             y_values = [to_number(v) for v in self._model.column_values(column)]
             xs = list(range(1, len(y_values) + 1)) if x_raw is None else x_raw
@@ -146,7 +166,7 @@ class PlotDock(QDockWidget):
                 axes.bar([p + position * width for p in positions], y_data, width=width, label=label)
                 step = max(1, len(x_data) // 20)
                 axes.set_xticks(positions[::step])
-                axes.set_xticklabels([str(x) for x in x_data][::step], rotation=45, ha="right")
+                axes.set_xticklabels([f"{x:g}" if numeric_x else str(x) for x in x_data][::step], rotation=45, ha="right")
             else:
                 axes.plot(x_data, y_data, label=label, marker="." if len(x_data) < 100 else None)
         axes.set_xlabel(self.x_combo.currentText())
@@ -154,7 +174,10 @@ class PlotDock(QDockWidget):
             axes.legend()
         else:
             axes.set_ylabel(names[y_columns[0]])
-        axes.grid(True, alpha=0.3)
+        if kind != "Bar" and not numeric_x:
+            axes.tick_params(axis="x", labelrotation=45)
+        axes.set_axisbelow(True)
+        axes.grid(True, axis="y", color=ink, alpha=0.16)
         self.canvas.draw_idle()
 
     def save_image(self) -> None:

@@ -33,7 +33,7 @@ _INTROSPECTION_PRAGMAS = {
     "foreign_key_list", "foreign_key_check", "integrity_check", "quick_check",
 }
 # PRAGMAs that SQLite ignores or rejects while a transaction is open.
-_NO_TRANSACTION_PRAGMAS = {"foreign_keys", "journal_mode", "page_size", "auto_vacuum"}
+_NO_TRANSACTION_PRAGMAS = {"foreign_keys", "journal_mode", "synchronous", "page_size", "auto_vacuum"}
 
 
 class DatabaseError(Exception):
@@ -133,16 +133,33 @@ class Database:
     def create(self, path: str | Path) -> None:
         """Create a new, empty database file and open it."""
         path = Path(path)
-        if path.exists():
-            path.unlink()
-        self.close()
         try:
+            if path.exists() and self.path and path.samefile(self.path):
+                raise DatabaseError("This file is open. Choose a different database name.")
+            if path.exists():
+                raise DatabaseError("This file already exists. Choose a new database name.")
+            path.touch(exist_ok=False)
             conn = sqlite3.connect(str(path), isolation_level=None)
-        except sqlite3.Error as exc:
+        except (OSError, sqlite3.Error) as exc:
             raise DatabaseError(f"Could not create {path}: {exc}") from exc
+        self.close()
         self._setup_connection(conn)
         self._conn, self.path, self.read_only = conn, path, False
         self._notify_change()
+
+    def backup(self, path: Path) -> None:
+        """Back up a committed database without replacing existing files."""
+        if self.has_unsaved_changes:
+            raise PendingChangesError("Write or revert pending changes before making a backup.")
+        try:
+            path.touch(exist_ok=False)
+            target = sqlite3.connect(str(path))
+            try:
+                self.connection.backup(target)
+            finally:
+                target.close()
+        except (OSError, sqlite3.Error) as exc:
+            raise DatabaseError(str(exc)) from exc
 
     def open_memory(self) -> None:
         """Open an in-memory database (handy for tests and quick experiments)."""
@@ -205,6 +222,7 @@ class Database:
     def commit(self) -> None:
         """Write all pending changes to disk ("Write Changes")."""
         if self.connection.in_transaction:
+            self.validate_commit()
             self._raw_execute("COMMIT", (), SOURCE_APP)
         self._after_transaction()
 
@@ -213,6 +231,10 @@ class Database:
         if self.connection.in_transaction:
             self._raw_execute("ROLLBACK", (), SOURCE_APP)
         self._after_transaction()
+
+    def validate_commit(self) -> None:
+        if self._restore_foreign_keys and self.query("PRAGMA foreign_key_check"):
+            raise DatabaseError("Foreign key violation. Correct it or revert the pending changes.")
 
     def _after_transaction(self) -> None:
         """Restore settings that had to be switched off for the transaction."""
@@ -244,21 +266,27 @@ class Database:
     ) -> sqlite3.Cursor:
         """Run one statement, opening a transaction first when it may change data."""
         conn = self.connection
+        was_open = conn.in_transaction
         if must_run_outside_transaction(sql):
             if self.read_only and first_keyword(sql) != "PRAGMA":
                 raise ReadOnlyError("The database is opened read-only.")
-            if conn.in_transaction:
-                raise PendingChangesError(
-                    "This statement cannot run inside a transaction. "
-                    "Write or revert your changes first."
-                )
+            if was_open:
+                raise PendingChangesError("Write or revert your changes first.")
         elif needs_transaction(sql):
-            if self.read_only:
-                raise ReadOnlyError("The database is opened read-only.")
             self.begin()
-        was_in_transaction = conn.in_transaction
-        cursor = self._raw_execute(sql, params, source)
-        if conn.in_transaction != was_in_transaction:
+        elif first_keyword(sql) in ("COMMIT", "END"):
+            self.validate_commit()
+        try:
+            cursor = self._raw_execute(sql, params, source)
+        except DatabaseError:
+            if not was_open and conn.in_transaction:
+                self.rollback()
+            elif was_open and not conn.in_transaction:
+                self._after_transaction()
+            raise
+        if was_open and not conn.in_transaction:
+            self._after_transaction()
+        elif not was_open and conn.in_transaction and first_keyword(sql) in ("BEGIN", "SAVEPOINT"):
             self._notify_change()
         return cursor
 
@@ -310,12 +338,17 @@ class Savepoint:
         self.name = name
 
     def __enter__(self) -> "Savepoint":
+        self.owns_transaction = not self.db.has_unsaved_changes
         self.db.begin()
         self.db.execute(f"SAVEPOINT {self.name}")
         return self
 
     def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
-        if exc_type is None:
+        if not self.db.has_unsaved_changes:
+            return
+        if exc_type is not None and self.owns_transaction:
+            self.db.rollback()
+        elif exc_type is None:
             self.db.execute(f"RELEASE {self.name}")
         else:
             self.db.execute(f"ROLLBACK TO {self.name}")

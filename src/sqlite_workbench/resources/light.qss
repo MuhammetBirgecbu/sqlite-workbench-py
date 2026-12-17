@@ -1,40 +1,29 @@
-/* Light theme: small touches on top of the Fusion style. */
 
-QTabWidget::pane {
-    border: 1px solid #c8c8c8;
+QMainWindow, QDialog, QTabWidget::pane { background: #f3f7fb; }
+QTabWidget::pane { border: 0; }
+QMainWindow::separator { width: 6px; height: 6px; background: #d6e0eb; }
+QTabBar::tab { background: #f3f7fb; color: #627996; padding: 8px 12px; border-bottom: 3px solid transparent; }
+QTabBar::tab:selected { background: #ffffff; color: #086b6e; border-bottom-color: #086b6e; font-weight: 600; }
+QTabBar::tab:hover, QToolButton:hover, QPushButton:hover { background: #d9f4f2; color: #086b6e; }
+QMenuBar, QMenu, QToolBar, QStatusBar { background: #ffffff; color: #1d344d; }
+QMenuBar::item { padding: 5px 9px; }
+QToolBar { spacing: 3px; padding: 4px; border: none; border-bottom: 1px solid #d6e0eb; }
+QToolButton { border: none; border-radius: 5px; padding: 5px; }
+QPushButton { background: #ffffff; color: #1d344d; padding: 5px 9px; border: 1px solid #d6e0eb; border-radius: 5px; }
+QPushButton:default, QPushButton#primary { background: #087a74; color: white; border-color: #087a74; }
+QPushButton:disabled, QToolButton:disabled { color: #627996; }
+QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox, QTreeView, QTableView, QListView {
+  background: #ffffff; color: #1d344d; border: 1px solid #d6e0eb; border-radius: 4px;
+  selection-background-color: #126e79; selection-color: white;
 }
-
-QTableView {
-    gridline-color: #dcdcdc;
-    selection-background-color: #cde3f7;
-    selection-color: #000000;
-}
-
-QHeaderView::section {
-    background-color: #f0f0f0;
-    border: 0px;
-    border-right: 1px solid #d0d0d0;
-    border-bottom: 1px solid #d0d0d0;
-    padding: 3px 6px;
-}
-
-QLineEdit#filterEdit {
-    border: 1px solid #c8c8c8;
-    border-radius: 2px;
-    padding: 0px 3px;
-    background: #ffffff;
-}
-
-QPlainTextEdit#sqlEditor {
-    background: #ffffff;
-    selection-background-color: #add6ff;
-    selection-color: #000000;
-}
-
-QToolBar {
-    spacing: 4px;
-}
-
-QStatusBar QLabel {
-    padding: 0px 6px;
-}
+QLineEdit, QComboBox, QSpinBox { padding: 4px 5px; }
+QLineEdit:focus, QPlainTextEdit:focus { border-color: #086b6e; }
+QLineEdit#filterEdit { padding: 0px 4px; border-radius: 2px; }
+QTreeView::item { padding: 3px 0; }
+QTableView { gridline-color: #d6e0eb; }
+QHeaderView::section { background: #f3f7fb; color: #1d344d; font-weight: 600; padding: 4px 6px;
+  border: none; border-bottom: 1px solid #d6e0eb; border-right: 1px solid #d6e0eb; }
+QDockWidget::title { background: #ffffff; color: #1d344d; padding: 6px; font-weight: 600; }
+QStatusBar QLabel { padding: 3px 8px; color: #627996; }
+QMenu::item:selected, QMenuBar::item:selected { background: #d9f4f2; color: #086b6e; }
+QToolTip { background: #ffffff; color: #1d344d; border: 1px solid #d6e0eb; }

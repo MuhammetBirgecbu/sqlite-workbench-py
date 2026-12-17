@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -25,16 +27,16 @@ class PreferencesDialog(QDialog):
     def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.settings = settings
-        self.setWindowTitle("Preferences")
+        self.setWindowTitle(ui_text("Preferences"))
         self.resize(480, 260)
 
         self.theme_combo = QComboBox()
-        self.theme_combo.addItem("Light", "light")
-        self.theme_combo.addItem("Dark", "dark")
+        self.theme_combo.addItem(ui_text("Light"), "light")
+        self.theme_combo.addItem(ui_text("Dark"), "dark")
         self.theme_combo.setCurrentIndex(max(self.theme_combo.findData(settings.theme), 0))
         self.font_spin = QSpinBox()
         self.font_spin.setRange(0, 24)
-        self.font_spin.setSpecialValueText("System default")
+        self.font_spin.setSpecialValueText(ui_text("System default"))
         self.font_spin.setValue(settings.font_size)
         self.editor_font_spin = QSpinBox()
         self.editor_font_spin.setRange(6, 32)
@@ -49,11 +51,16 @@ class PreferencesDialog(QDialog):
         dir_row.addWidget(browse)
 
         form = QFormLayout()
-        form.addRow("Theme:", self.theme_combo)
-        form.addRow("Application font size:", self.font_spin)
-        form.addRow("SQL editor font size:", self.editor_font_spin)
-        form.addRow("Text for NULL values:", self.null_edit)
-        form.addRow("Default location:", dir_row)
+        self.language = QComboBox()
+        self.language.addItem("Türkçe", "tr")
+        self.language.addItem("English", "en")
+        self.language.setCurrentIndex(self.language.findData(settings.language))
+        form.addRow(ui_text("Language (restart):"), self.language)
+        form.addRow(ui_text("Theme:"), self.theme_combo)
+        form.addRow(ui_text("Application font size:"), self.font_spin)
+        form.addRow(ui_text("SQL editor font size:"), self.editor_font_spin)
+        form.addRow(ui_text("Text for NULL values:"), self.null_edit)
+        form.addRow(ui_text("Default location:"), dir_row)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -68,6 +75,7 @@ class PreferencesDialog(QDialog):
             self.dir_edit.setText(folder)
 
     def accept(self) -> None:  # noqa: D102 - Qt override
+        self.settings.language = self.language.currentData()
         self.settings.theme = self.theme_combo.currentData()
         self.settings.font_size = self.font_spin.value()
         self.settings.editor_font_size = self.editor_font_spin.value()

@@ -46,6 +46,7 @@ class TableModel(QAbstractTableModel):
         self.columns: list[Column] = []
         self.key_columns: list[str] = []  # ["_rowid_"] or the primary key columns
         self.editable = False
+        self.search = ""
         self.filters: dict[str, str] = {}
         self.sort_column: int | None = None
         self.sort_order = Qt.SortOrder.AscendingOrder
@@ -66,7 +67,8 @@ class TableModel(QAbstractTableModel):
             self.columns = [c for c in table_columns(self.db, table)]
             is_table = object_type(self.db, table) == "table"
             if is_table and has_rowid(self.db, table):
-                self.key_columns = ["_rowid_"]
+                occupied = {c.name.lower() for c in self.columns}
+                self.key_columns = [k for k in ("_rowid_", "rowid", "oid") if k not in occupied][:1]
             elif is_table:
                 self.key_columns = primary_key_columns(self.db, table)
             self.editable = bool(self.key_columns) and not self.db.read_only
@@ -88,7 +90,17 @@ class TableModel(QAbstractTableModel):
         self.endResetModel()
 
     def _where(self) -> tuple[str, list[Any]]:
-        return build_where({c: t for c, t in self.filters.items() if t.strip()})
+        where, params = build_where({c: t for c, t in self.filters.items() if t.strip()})
+        if self.search and self.columns:
+            clauses = [f"instr(lower(CAST({quote_identifier(c.name)} AS TEXT)), lower(?)) > 0"
+                       for c in self.columns]
+            where += (" AND " if where else " WHERE ") + "(" + " OR ".join(clauses) + ")"
+            params.extend([self.search] * len(clauses))
+        return where, params
+
+    def search_all(self, text: str) -> None:
+        self.search = text
+        self.reload()
 
     def _select_sql(self) -> tuple[str, list[Any]]:
         keys = ", ".join(quote_identifier(k) if k != "_rowid_" else "_rowid_" for k in self.key_columns)
@@ -204,61 +216,53 @@ class TableModel(QAbstractTableModel):
         table = quote_identifier(self.table or "")
         where, params = self._key_where(row)
         try:
-            self.db.execute(f"UPDATE {table} SET {quote_identifier(name)} = ? WHERE {where}",
-                            [value, *params])
-            # The key changes when a key column (or the INTEGER PRIMARY KEY that
-            # aliases the rowid) was edited; read it back so the row stays addressable.
-            if name in self.key_columns or self._is_rowid_alias(column):
-                key_sql = ", ".join("_rowid_" if k == "_rowid_" else quote_identifier(k)
-                                    for k in self.key_columns)
-                self._keys[row] = tuple(self.db.query(
-                    f"SELECT {key_sql} FROM {table} WHERE {quote_identifier(name)} = ?", [value])[0])
+            keys = ", ".join(quote_identifier(k) for k in self.key_columns)
+            with self.db.savepoint("edit_cell"):
+                cursor = self.db.execute(
+                    f"UPDATE {table} SET {quote_identifier(name)} = ? WHERE {where} RETURNING {keys}",
+                    [value, *params])
+                updated = cursor.fetchall()
+                if len(updated) != 1:
+                    raise DatabaseError("The selected row no longer has a unique identity.")
+                self._keys[row] = updated[0]
                 where, params = self._key_where(row)
-            fresh = self.db.query(f"SELECT {quote_identifier(name)} FROM {table} WHERE {where}", params)
-        except (DatabaseError, IndexError) as exc:
-            self.error.emit(str(exc) or "The edited row could not be found again.")
+                cols = ", ".join(quote_identifier(c.name) for c in self.columns)
+                fresh = self.db.query(f"SELECT {cols} FROM {table} WHERE {where}", params)
+                if len(fresh) != 1:
+                    raise DatabaseError("The edited row could not be found again.")
+        except (DatabaseError, OverflowError) as exc:
+            self.error.emit(str(exc))
             self.reload()
             return False
-        self._rows[row][column] = fresh[0][0] if fresh else value
-        index = self.index(row, column)
-        self.dataChanged.emit(index, index)
+        self._rows[row] = list(fresh[0])
+        self.dataChanged.emit(self.index(row, 0), self.index(row, len(self.columns) - 1))
         self.modified.emit()
         return True
 
-    def _is_rowid_alias(self, column: int) -> bool:
-        """True if the column is the table's only INTEGER PRIMARY KEY (an alias of rowid)."""
-        pk_columns = [c for c in self.columns if c.pk]
-        col = self.columns[column]
-        return (self.key_columns == ["_rowid_"] and len(pk_columns) == 1 and col.pk == 1
-                and col.type.upper() == "INTEGER")
+    def insert_record(self, values: dict[str, Any]) -> int | None:
+        """Insert provided fields and let SQLite apply defaults to all omitted ones."""
+        if not self.editable:
+            raise DatabaseError("The selected table is read-only.")
+        table = quote_identifier(self.table or "")
+        names = ", ".join(quote_identifier(n) for n in values)
+        placeholders = ", ".join("?" for _ in values)
+        body = f"({names}) VALUES ({placeholders})" if values else "DEFAULT VALUES"
+        keys = ", ".join(quote_identifier(k) for k in self.key_columns)
+        with self.db.savepoint("new_record"):
+            rows = self.db.query(f"INSERT INTO {table} {body} RETURNING {keys}", list(values.values()))
+            if len(rows) != 1:
+                raise DatabaseError("No row inserted.")
+        self.reload()
+        self.modified.emit()
+        # A filtered or distant row may not be in the first page.
+        return self._keys.index(rows[0]) if rows[0] in self._keys else None
 
     def insert_row(self) -> int | None:
-        """Insert a row with default values; returns its index in the model."""
-        if not self.editable:
-            return None
-        table = quote_identifier(self.table or "")
         try:
-            self.db.execute(f"INSERT INTO {table} DEFAULT VALUES")
-            if self.key_columns == ["_rowid_"]:
-                new_id = self.db.query_value("SELECT last_insert_rowid()")
-                cols = ", ".join(quote_identifier(c.name) for c in self.columns)
-                values = self.db.query(f"SELECT {cols} FROM {table} WHERE _rowid_ = ?", [new_id])[0]
-                self.ensure_loaded(self._total - 1)
-                row = len(self._rows)
-                self.beginInsertRows(QModelIndex(), row, row)
-                self._rows.append(list(values))
-                self._keys.append((new_id,))
-                self._total += 1
-                self.endInsertRows()
-            else:
-                self.reload()
-                self.ensure_loaded(self._total - 1)
-                row = len(self._rows) - 1
-        except DatabaseError as exc:
+            return self.insert_record({})
+        except (DatabaseError, OverflowError) as exc:
             self.error.emit(str(exc))
             return None
-        self.modified.emit()
-        return row
 
     def delete_rows(self, rows: list[int]) -> bool:
         """Delete the given rows from the table."""
@@ -286,21 +290,12 @@ class TableModel(QAbstractTableModel):
         # Leave out an INTEGER PRIMARY KEY so that SQLite assigns a new id.
         integer_pk = [c.name for c in self.columns if c.pk and c.type.upper() == "INTEGER"]
         copy = [c.name for c in self.columns if c.name not in integer_pk and not c.hidden]
-        names = ", ".join(quote_identifier(n) for n in copy)
-        where, params = self._key_where(row)
         try:
-            if names:
-                self.db.execute(f"INSERT INTO {table} ({names}) SELECT {names} FROM {table} WHERE {where}",
-                                params)
-            else:
-                self.db.execute(f"INSERT INTO {table} DEFAULT VALUES")
-        except DatabaseError as exc:
+            return self.insert_record({c.name: self.raw_value(row, i)
+                                       for i, c in enumerate(self.columns) if c.name in copy})
+        except (DatabaseError, OverflowError) as exc:
             self.error.emit(str(exc))
             return None
-        self.reload()
-        self.ensure_loaded(self._total - 1)
-        self.modified.emit()
-        return len(self._rows) - 1
 
     def column_values(self, column: int) -> list[Any]:
         """All values of one column for the current filter and sort order (for plotting)."""

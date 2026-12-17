@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -31,17 +33,17 @@ class IndexDialog(QDialog):
     def __init__(self, ctx: AppContext, table: str | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.ctx = ctx
-        self.setWindowTitle("Create New Index")
+        self.setWindowTitle(ui_text("Create New Index"))
         self.resize(560, 520)
         self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("Index name")
+        self.name_edit.setPlaceholderText(ui_text("Index name"))
         self.table_combo = QComboBox()
         self.table_combo.addItems(table_names(ctx.db))
-        self.unique_check = QCheckBox("Unique")
+        self.unique_check = QCheckBox(ui_text("Unique"))
         self.where_edit = QLineEdit()
         self.where_edit.setPlaceholderText("Optional condition for a partial index, e.g. price > 0")
         self.columns_grid = QTableWidget(0, 2)
-        self.columns_grid.setHorizontalHeaderLabels(["Column", "Order"])
+        self.columns_grid.setHorizontalHeaderLabels([ui_text("Column"), ui_text("Order")])
         self.columns_grid.horizontalHeader().setStretchLastSection(True)
         self.columns_grid.verticalHeader().setVisible(False)
         self.preview = QPlainTextEdit()
@@ -50,10 +52,10 @@ class IndexDialog(QDialog):
         SqlHighlighter(self.preview.document(), dark=ctx.settings.theme == "dark")
 
         form = QFormLayout()
-        form.addRow("Index name:", self.name_edit)
-        form.addRow("Table:", self.table_combo)
+        form.addRow(ui_text("Index name:"), self.name_edit)
+        form.addRow(ui_text("Table:"), self.table_combo)
         form.addRow("", self.unique_check)
-        form.addRow("Partial index clause:", self.where_edit)
+        form.addRow(ui_text("Partial index clause:"), self.where_edit)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
                                         | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.accepted.connect(self.accept)

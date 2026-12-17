@@ -1,53 +1,29 @@
-/* Dark theme: used together with the dark Fusion palette. */
 
-QTabWidget::pane {
-    border: 1px solid #3c3c3c;
+QMainWindow, QDialog, QTabWidget::pane { background: #101b2a; }
+QTabWidget::pane { border: 0; }
+QMainWindow::separator { width: 6px; height: 6px; background: #34455c; }
+QTabBar::tab { background: #101b2a; color: #93a9c4; padding: 8px 12px; border-bottom: 3px solid transparent; }
+QTabBar::tab:selected { background: #192638; color: #50deca; border-bottom-color: #50deca; font-weight: 600; }
+QTabBar::tab:hover, QToolButton:hover, QPushButton:hover { background: #214651; color: #50deca; }
+QMenuBar, QMenu, QToolBar, QStatusBar { background: #192638; color: #e5effb; }
+QMenuBar::item { padding: 5px 9px; }
+QToolBar { spacing: 3px; padding: 4px; border: none; border-bottom: 1px solid #34455c; }
+QToolButton { border: none; border-radius: 5px; padding: 5px; }
+QPushButton { background: #192638; color: #e5effb; padding: 5px 9px; border: 1px solid #34455c; border-radius: 5px; }
+QPushButton:default, QPushButton#primary { background: #087a74; color: white; border-color: #087a74; }
+QPushButton:disabled, QToolButton:disabled { color: #93a9c4; }
+QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox, QTreeView, QTableView, QListView {
+  background: #192638; color: #e5effb; border: 1px solid #34455c; border-radius: 4px;
+  selection-background-color: #126e79; selection-color: white;
 }
-
-QTableView {
-    gridline-color: #3a3a3a;
-    selection-background-color: #264f78;
-    selection-color: #ffffff;
-}
-
-QHeaderView::section {
-    background-color: #2d2d30;
-    color: #dcdcdc;
-    border: 0px;
-    border-right: 1px solid #3f3f46;
-    border-bottom: 1px solid #3f3f46;
-    padding: 3px 6px;
-}
-
-QLineEdit#filterEdit {
-    border: 1px solid #3f3f46;
-    border-radius: 2px;
-    padding: 0px 3px;
-    background: #1e1e1e;
-    color: #dcdcdc;
-}
-
-QPlainTextEdit#sqlEditor {
-    background: #1e1e1e;
-    color: #d4d4d4;
-    selection-background-color: #264f78;
-}
-
-QToolTip {
-    background-color: #2d2d30;
-    color: #dcdcdc;
-    border: 1px solid #3f3f46;
-}
-
-QMenu::item:selected {
-    background-color: #264f78;
-}
-
-QToolBar {
-    spacing: 4px;
-    border: 0px;
-}
-
-QStatusBar QLabel {
-    padding: 0px 6px;
-}
+QLineEdit, QComboBox, QSpinBox { padding: 4px 5px; }
+QLineEdit:focus, QPlainTextEdit:focus { border-color: #50deca; }
+QLineEdit#filterEdit { padding: 0px 4px; border-radius: 2px; }
+QTreeView::item { padding: 3px 0; }
+QTableView { gridline-color: #34455c; }
+QHeaderView::section { background: #101b2a; color: #e5effb; font-weight: 600; padding: 4px 6px;
+  border: none; border-bottom: 1px solid #34455c; border-right: 1px solid #34455c; }
+QDockWidget::title { background: #192638; color: #e5effb; padding: 6px; font-weight: 600; }
+QStatusBar QLabel { padding: 3px 8px; color: #93a9c4; }
+QMenu::item:selected, QMenuBar::item:selected { background: #214651; color: #50deca; }
+QToolTip { background: #192638; color: #e5effb; border: 1px solid #34455c; }

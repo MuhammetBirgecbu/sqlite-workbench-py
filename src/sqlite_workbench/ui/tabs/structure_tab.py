@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils.i18n import label as ui_text
+
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QAction, QGuiApplication
 from PySide6.QtWidgets import QMenu, QToolBar, QVBoxLayout, QWidget
@@ -45,6 +47,8 @@ class StructureTab(QWidget):
         selected = self.selected_object()
         writable = self.ctx.db.is_open and not self.ctx.db.read_only
         self.actions["modify_table"].setEnabled(writable and bool(selected) and selected[0] == "table")
+        kind = selected[0].title() if selected else ui_text("Object")
+        self.actions["delete_object"].setText(ui_text("&Delete {}...").format(ui_text(kind)))
         self.actions["delete_object"].setEnabled(writable and bool(selected))
 
     def _on_double_click(self) -> None:
@@ -59,13 +63,13 @@ class StructureTab(QWidget):
         obj_type = item.data(0, ROLE_TYPE)
         name = item.data(0, ROLE_NAME)
         if obj_type == "column":
-            obj_type, name = "table", item.data(0, ROLE_PARENT)
+            obj_type, name = item.parent().data(0, ROLE_TYPE), item.data(0, ROLE_PARENT)
         menu = QMenu(self)
         if obj_type in ("table", "view"):
-            menu.addAction("Browse Table", lambda: self.browse_requested.emit(name))
+            menu.addAction(ui_text("Browse Table"), lambda: self.browse_requested.emit(name))
         if obj_type != "group":
-            menu.addAction("Copy Name", lambda: QGuiApplication.clipboard().setText(name))
-            menu.addAction("Copy Create statement", lambda: self._copy_create(name))
+            menu.addAction(ui_text("Copy Name"), lambda: QGuiApplication.clipboard().setText(name))
+            menu.addAction(ui_text("Copy Create statement"), lambda: self._copy_create(name))
             menu.addSeparator()
         menu.addAction(self.actions["create_table"])
         menu.addAction(self.actions["create_index"])
@@ -75,7 +79,7 @@ class StructureTab(QWidget):
             menu.addAction(self.actions["delete_object"])
         if obj_type in ("table", "view"):
             menu.addSeparator()
-            menu.addAction("Export as CSV file...", lambda: self.export_csv_requested.emit(name))
+            menu.addAction(ui_text("Export as CSV file..."), lambda: self.export_csv_requested.emit(name))
         self._update_actions()
         menu.exec(self.tree.viewport().mapToGlobal(pos))
 
