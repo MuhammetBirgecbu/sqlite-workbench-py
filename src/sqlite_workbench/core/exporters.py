@@ -1,0 +1,181 @@
+"""Export data from the database: CSV, JSON and SQL dump files."""
+
+from __future__ import annotations
+
+import base64
+import csv
+import json
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TextIO
+
+from sqlite_workbench.core.database import Database
+from sqlite_workbench.core.schema import foreign_keys, table_columns, table_names
+from sqlite_workbench.core.sqlutils import quote_identifier, quote_literal
+
+
+@dataclass
+class CsvExportOptions:
+    """How a CSV file is written."""
+
+    separator: str = ","
+    quote: str = '"'
+    include_header: bool = True
+    newline: str = "\r\n"
+    encoding: str = "utf-8"
+
+
+def iter_rows(db: Database, table: str, batch_size: int = 1000) -> tuple[list[str], Iterator[tuple[Any, ...]]]:
+    """Return the column names of ``table`` and an iterator over all of its rows."""
+    cursor = db.execute(f"SELECT * FROM {quote_identifier(table)}")
+    columns = [d[0] for d in cursor.description]
+
+    def generate() -> Iterator[tuple[Any, ...]]:
+        while True:
+            batch = cursor.fetchmany(batch_size)
+            if not batch:
+                return
+            yield from batch
+
+    return columns, generate()
+
+
+def _csv_value(value: Any) -> Any:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.hex()
+    return value
+
+
+def write_csv(handle: TextIO, columns: list[str], rows: Iterable[tuple[Any, ...]],
+              options: CsvExportOptions) -> int:
+    """Write rows as CSV to an open text file; returns the number of rows."""
+    writer = csv.writer(handle, delimiter=options.separator, quotechar=options.quote or '"',
+                        quoting=csv.QUOTE_MINIMAL if options.quote else csv.QUOTE_NONE,
+                        escapechar=None if options.quote else "\\", lineterminator=options.newline)
+    if options.include_header:
+        writer.writerow(columns)
+    count = 0
+    for row in rows:
+        writer.writerow([_csv_value(v) for v in row])
+        count += 1
+    return count
+
+
+def export_csv(db: Database, table: str, path: str | Path, options: CsvExportOptions | None = None) -> int:
+    """Export a table or view to a CSV file and return the number of rows written."""
+    options = options or CsvExportOptions()
+    columns, rows = iter_rows(db, table)
+    with open(path, "w", encoding=options.encoding, newline="") as handle:
+        return write_csv(handle, columns, rows, options)
+
+
+def _json_value(value: Any) -> Any:
+    """BLOBs are not valid JSON, so they are written as base64 text."""
+    if isinstance(value, bytes):
+        return base64.b64encode(value).decode("ascii")
+    return value
+
+
+def table_to_records(db: Database, table: str) -> list[dict[str, Any]]:
+    """All rows of a table as a list of ``{column: value}`` dictionaries."""
+    columns, rows = iter_rows(db, table)
+    return [{c: _json_value(v) for c, v in zip(columns, row)} for row in rows]
+
+
+def export_json(db: Database, tables: list[str], path: str | Path, indent: int | None = 2) -> int:
+    """Export tables to JSON.
+
+    One table is written as a list of row objects; several tables as an object
+    ``{"table": [rows...]}``. Returns the total number of rows written.
+    """
+    if len(tables) == 1:
+        data: Any = table_to_records(db, tables[0])
+        total = len(data)
+    else:
+        data = {name: table_to_records(db, name) for name in tables}
+        total = sum(len(rows) for rows in data.values())
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=indent)
+    return total
+
+
+def parents_first(db: Database, tables: list[str]) -> list[str]:
+    """Order tables so that tables referenced by foreign keys come before the tables using them.
+
+    This lets a dump be imported with foreign keys switched on. Cycles cannot be
+    ordered; their tables simply keep their original order.
+    """
+    lookup = {t.lower(): t for t in tables}
+    parents = {
+        t: {fk.table.lower() for fk in foreign_keys(db, t)} & lookup.keys() - {t.lower()}
+        for t in tables
+    }
+    ordered: list[str] = []
+    placed: set[str] = set()
+    remaining = list(tables)
+    while remaining:
+        ready = [t for t in remaining if parents[t] <= placed]
+        if not ready:  # a cycle: take the next table anyway
+            ready = [remaining[0]]
+        for table in ready:
+            ordered.append(table)
+            placed.add(table.lower())
+            remaining.remove(table)
+    return ordered
+
+
+def iter_sql_dump(db: Database, tables: list[str] | None = None, include_schema: bool = True,
+                  include_data: bool = True, keep_old_schema: bool = False) -> Iterator[str]:
+    """Yield the lines of an SQL dump (like the original "Export to SQL file").
+
+    ``tables=None`` dumps the whole database, including views. Indexes and
+    triggers of the selected tables are always included with the schema.
+    """
+    selected = parents_first(db, table_names(db) if tables is None else tables)
+    lower = {t.lower() for t in selected}
+    yield "BEGIN TRANSACTION;"
+    for table in selected:
+        if include_schema:
+            sql = db.query_value("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,))
+            if keep_old_schema and sql:
+                # Keep a table that already exists in the target database.
+                sql = sql.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1)
+            elif not keep_old_schema:
+                yield f"DROP TABLE IF EXISTS {quote_identifier(table)};"
+            if sql:
+                yield sql.rstrip(";") + ";"
+        if include_data:
+            cols = [c.name for c in table_columns(db, table) if c.hidden == 0]
+            col_list = ", ".join(quote_identifier(c) for c in cols)
+            select_list = col_list or "*"
+            cursor = db.execute(f"SELECT {select_list} FROM {quote_identifier(table)}")
+            for row in cursor:
+                values = ", ".join(quote_literal(v) for v in row)
+                yield f"INSERT INTO {quote_identifier(table)} ({col_list}) VALUES ({values});"
+    if include_schema:
+        rows = db.query(
+            "SELECT type, tbl_name, sql FROM sqlite_master WHERE type IN ('index', 'trigger', 'view') "
+            "AND sql IS NOT NULL ORDER BY CASE type WHEN 'index' THEN 0 WHEN 'trigger' THEN 1 ELSE 2 END"
+        )
+        for obj_type, tbl_name, sql in rows:
+            if obj_type == "view" and tables is not None:
+                continue
+            if obj_type != "view" and tbl_name.lower() not in lower:
+                continue
+            yield sql.rstrip(";") + ";"
+    yield "COMMIT;"
+
+
+def export_sql(db: Database, path: str | Path, tables: list[str] | None = None,
+               include_schema: bool = True, include_data: bool = True,
+               keep_old_schema: bool = False) -> int:
+    """Write an SQL dump to ``path`` and return the number of lines written."""
+    count = 0
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        for line in iter_sql_dump(db, tables, include_schema, include_data, keep_old_schema):
+            handle.write(line + "\n")
+            count += 1
+    return count
