@@ -38,8 +38,8 @@ dev = ["pytest>=8", "pyinstaller>=6"]
 sqlite-workbench = "sqlite_workbench.app:main"
 
 [project.urls]
-Homepage = "https://github.com/Liposakson/sqlite-workbench-py"
-Issues = "https://github.com/Liposakson/sqlite-workbench-py/issues"
+Homepage = "https://github.com/MuhammetBirgecbu/sqlite-workbench-py"
+Issues = "https://github.com/MuhammetBirgecbu/sqlite-workbench-py/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]

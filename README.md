@@ -10,7 +10,7 @@ team project for a university Python Programming course.
 ## Installation (from source)
 
 ```bash
-git clone https://github.com/Liposakson/sqlite-workbench-py.git
+git clone https://github.com/MuhammetBirgecbu/sqlite-workbench-py.git
 cd sqlite-workbench-py
 python -m venv .venv
 .venv\Scripts\activate        # Windows  (macOS/Linux: source .venv/bin/activate)
