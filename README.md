@@ -1,16 +1,22 @@
 # SQLite Workbench
 
-**Python Programlama · 2026–2027 Güz**
+[![Windows ve Linux testleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml) · [MIT lisansı](LICENSE) · [Örnek sorgular](examples/sunum.sql)
 
-DB Browser for SQLite temel alınarak geliştirilen masaüstü uygulaması. PySide6 ile tablo tasarlayın, kayıtları düzenleyin ve SQLite dosyanız üzerinde SQL çalıştırın. Arayüz varsayılan olarak Türkçedir. İngilizceye geçmek için **Düzen → Tercihler → Dil** yolunu izleyip uygulamayı yeniden başlatın.
+SQLite Workbench, SQLite dosyalarını açmak, tablo tasarlamak ve kayıtları düzenlemek için geliştirdiğimiz bir masaüstü uygulaması. DB Browser for SQLite’ı örnek alarak Python ve PySide6 ile geliştirdik.
+
+Örnek kitapçı veritabanında bir kitabı yazarına bağlayabilir, değişiklikleri kaydetmeden önce geri alabilir ve aylık satışları SQL sorgusundan grafiğe dönüştürebilirsiniz.
 
 ![SQL sorgusu ve aylık gelir grafiği](docs/screenshots/sql.png)
 
-## Başlangıç
+## Kurulum
+
+### Windows paketi
 
 Windows paketini kullanıyorsanız ZIP dosyasının tümünü çıkarın. `SQLiteWorkbench.exe` ile `_internal` aynı klasörde kalmalıdır. Örnek veritabanının bir kopyası üzerinde çalışın.
 
-Kaynak koddan çalıştırmak için Python 3.10 veya üzeri ve SQLite 3.37 veya üzeri kullanın. Python 3.14 ile Windows üzerinde denendi.
+### Kaynak koddan çalıştırma
+
+Python 3.10 veya üzeri ve SQLite 3.37 veya üzeri gerekir. Aşağıdaki komutlar Windows PowerShell içindir.
 
 ```powershell
 git clone https://github.com/MuhammetBirgecbu/sqlite-workbench-py.git
@@ -22,6 +28,8 @@ Copy-Item examples\bookstore.db demo.db
 ```
 
 macOS ve Linux üzerinde aynı komutlarda Python yolu olarak `.venv/bin/python`, kopyalama için `cp examples/bookstore.db demo.db` kullanın. Klasörü taşırsanız sanal ortamı yeni konumda yeniden oluşturun.
+
+Arayüz Türkçe açılır. İngilizceye geçmek için **Düzen → Tercihler → Dil** yolunu izleyip uygulamayı yeniden başlatın.
 
 ## Kitapçı örneği
 
@@ -73,14 +81,8 @@ macOS ve Linux üzerinde aynı komutlarda Python yolu olarak `.venv/bin/python`,
 
 [Test iş akışı](.github/workflows/tests.yml) her push ve pull request için Windows ve Linux üzerinde pytest çalıştıracak şekilde ayarlandı. PyInstaller çıktısı `dist` içinde yeni bir klasöre yazılır.
 
-## Ekip ve sunum
+## Proje ekibi
 
-| Ekip üyesi | Sunum konusu |
-|---|---|
-| Muhammet Birge | Projenin amacı ve Python mimarisi |
-| Mustafa Uysal | Tablo tasarımı ve ilişki diyagramı |
-| Mirza German | Kayıt ekleme, arama ve geri alma |
-| İlknur Alpnar | SQL ve satış grafiği |
-| Egehan | Testler ve sonuç |
+**Python Programlama · 2026–2027 Güz**
 
-[Canlı gösterim ve soru-cevap](docs/sunum/prova.md) · [MIT lisansı](LICENSE)
+Muhammet Birge, Mustafa Uysal, Mirza German, İlknur Alpnar ve Egehan

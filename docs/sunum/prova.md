@@ -58,7 +58,7 @@ Test raporunu ve geri yükleme örneğini açıklayın. Sonuç panelinin 10.000 
 10. **İndeks kullanıldığını nasıl anlarsınız?** Sorgu planında SQLite’ın seçtiği erişim yöntemini inceleriz. Her sorgu için indeks kullanımı zorunlu değildir.
 11. **Orijinal uygulamadan farkı nedir?** Bu proje Python ile geliştirilen bir ders uygulaması. Sürüklenebilir ilişki diyagramı ve kayıt formu var. Şifreli veritabanları kapsam dışında.
 12. **Hangi hatayı nasıl düzelttiniz?** Önceden yeni kayıt boş değerlerle oluşturuluyordu. Şimdi tablo şemasından form üretiyoruz ve zorunlu alanlar dolduktan sonra INSERT çalışıyor.
-13. **Yapay zekâ desteğini nasıl kullandınız?** Kullandığınız araçları, aldığınız kod ve inceleme desteğini, kendi yaptığınız doğrulamaları ve öğrendiğiniz noktaları dersin açıklama kurallarına göre somut örneklerle anlatın.
+13. **Testler geçtiği hâlde Windows paketi neden açılmadı?** PyInstaller, başka bir programın uyumsuz ICU kütüphanesini pakete eklemişti. Derlemede aranan klasörleri sınırladık. Ardından ZIP dosyasını ayrı bir klasöre çıkarıp EXE üzerinden kayıt ekleme, geri alma ve grafik çizme işlemlerini denedik.
 
 ## Gösterim aksarsa
 
