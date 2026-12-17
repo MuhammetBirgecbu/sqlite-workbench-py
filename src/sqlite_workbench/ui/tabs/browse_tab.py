@@ -1,0 +1,319 @@
+"""The "Browse Data" tab: an editable grid of one table or view."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, QPoint, Qt, Signal
+from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QStyle,
+    QTableView,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from sqlite_workbench.models.table_model import TableModel
+from sqlite_workbench.ui.context import AppContext
+from sqlite_workbench.ui.filter_header import FilterHeader
+
+
+class BrowseTab(QWidget):
+    """Table selector, filterable/sortable grid and row actions."""
+
+    current_cell_changed = Signal(QModelIndex)
+    """The selected cell changed (the Edit Cell dock follows it)."""
+
+    def __init__(self, ctx: AppContext, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.ctx = ctx
+        self.model = TableModel(ctx.db)
+        self._build_ui()
+        self.model.error.connect(self._show_error)
+        self.model.modified.connect(self._update_status)
+        self.model.modelReset.connect(self._update_status)
+        self.model.rowsInserted.connect(self._update_status)
+        ctx.schema_changed.connect(self._refresh_table_list)
+        ctx.data_changed.connect(self.reload)
+        ctx.state_changed.connect(self._update_buttons)
+
+    # ------------------------------------------------------------- UI
+    def _build_ui(self) -> None:
+        style = self.style()
+        self.table_combo = QComboBox()
+        self.table_combo.setMinimumWidth(220)
+        self.table_combo.currentIndexChanged.connect(self._on_table_selected)
+        refresh = QToolButton()
+        refresh.setIcon(style.standardIcon(QStyle.StandardPixmap.SP_BrowserReload))
+        refresh.setToolTip("Refresh the data in the selected table (F5)")
+        refresh.clicked.connect(self.reload)
+        clear_filters = QToolButton()
+        clear_filters.setIcon(style.standardIcon(QStyle.StandardPixmap.SP_DialogResetButton))
+        clear_filters.setToolTip("Clear all filters")
+        clear_filters.clicked.connect(self.clear_filters)
+
+        self.add_button = QPushButton("New Record")
+        self.add_button.setToolTip("Insert a new record in the current table")
+        self.add_button.clicked.connect(self.add_record)
+        self.duplicate_button = QPushButton("Duplicate Record")
+        self.duplicate_button.clicked.connect(self.duplicate_record)
+        self.delete_button = QPushButton("Delete Record")
+        self.delete_button.setToolTip("Delete the selected records")
+        self.delete_button.clicked.connect(self.delete_records)
+
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Table:"))
+        top.addWidget(self.table_combo)
+        top.addWidget(refresh)
+        top.addWidget(clear_filters)
+        top.addStretch()
+        top.addWidget(self.add_button)
+        top.addWidget(self.duplicate_button)
+        top.addWidget(self.delete_button)
+
+        self.view = QTableView()
+        self.header = FilterHeader(self.view)
+        self.view.setHorizontalHeader(self.header)
+        self.view.setModel(self.model)
+        self.view.setSortingEnabled(True)
+        self.view.setAlternatingRowColors(True)
+        self.view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
+        self.view.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
+                                  | QAbstractItemView.EditTrigger.EditKeyPressed
+                                  | QAbstractItemView.EditTrigger.AnyKeyPressed)
+        self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.view.customContextMenuRequested.connect(self._show_menu)
+        self.view.verticalHeader().setDefaultSectionSize(22)
+        self.header.filter_changed.connect(self._on_filter_changed)
+        self.header.attach_scrollbar_signal(self.view.horizontalScrollBar().valueChanged)
+        self.header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+        self.view.selectionModel().currentChanged.connect(
+            lambda current, _previous: self.current_cell_changed.emit(current))
+        self.view.verticalScrollBar().valueChanged.connect(lambda _: self._update_status())
+
+        copy_action = QAction("Copy", self.view)
+        copy_action.setShortcut(QKeySequence.StandardKey.Copy)
+        copy_action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        copy_action.triggered.connect(self.copy_selection)
+        self.view.addAction(copy_action)
+        delete_action = QAction("Delete", self.view)
+        delete_action.setShortcut(QKeySequence.StandardKey.Delete)
+        delete_action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        delete_action.triggered.connect(self.set_selection_null)
+        self.view.addAction(delete_action)
+
+        self.status_label = QLabel()
+        self.goto_spin = QSpinBox()
+        self.goto_spin.setMinimum(1)
+        self.goto_spin.setMaximum(1)
+        go_button = QPushButton("Go to")
+        go_button.clicked.connect(lambda: self.go_to_row(self.goto_spin.value()))
+        first = QToolButton()
+        first.setIcon(style.standardIcon(QStyle.StandardPixmap.SP_MediaSkipBackward))
+        first.setToolTip("Scroll to the beginning")
+        first.clicked.connect(lambda: self.go_to_row(1))
+        last = QToolButton()
+        last.setIcon(style.standardIcon(QStyle.StandardPixmap.SP_MediaSkipForward))
+        last.setToolTip("Scroll to the end")
+        last.clicked.connect(lambda: self.go_to_row(self.model.total_rows))
+
+        bottom = QHBoxLayout()
+        bottom.addWidget(first)
+        bottom.addWidget(self.status_label)
+        bottom.addWidget(last)
+        bottom.addStretch()
+        bottom.addWidget(go_button)
+        bottom.addWidget(self.goto_spin)
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(top)
+        layout.addWidget(self.view)
+        layout.addLayout(bottom)
+        self._update_buttons()
+
+    # ------------------------------------------------------- table list
+    def _refresh_table_list(self) -> None:
+        current = self.table_combo.currentText()
+        names = self.ctx.table_and_view_names()
+        self.table_combo.blockSignals(True)
+        self.table_combo.clear()
+        self.table_combo.addItems(names)
+        self.table_combo.blockSignals(False)
+        if current in names:
+            self.table_combo.setCurrentText(current)
+            self.reload()
+        elif names:
+            self.table_combo.setCurrentIndex(0)
+            self._on_table_selected()
+        else:
+            self._set_table(None)
+
+    def select_table(self, name: str) -> None:
+        """Show ``name`` in the grid (called from the structure tab)."""
+        index = self.table_combo.findText(name)
+        if index >= 0:
+            self.table_combo.setCurrentIndex(index)
+
+    def current_table(self) -> str | None:
+        """Name of the table or view shown in the grid."""
+        return self.model.table
+
+    def _on_table_selected(self) -> None:
+        self._set_table(self.table_combo.currentText() or None)
+
+    def _set_table(self, name: str | None) -> None:
+        self.model.set_table(name if self.ctx.db.is_open else None)
+        self.header.set_column_count(self.model.columnCount())
+        self.header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+        self.view.resizeColumnsToContents()
+        for column in range(self.model.columnCount()):
+            if self.view.columnWidth(column) > 300:
+                self.view.setColumnWidth(column, 300)
+            if self.view.columnWidth(column) < 70:
+                self.view.setColumnWidth(column, 70)
+        self._update_buttons()
+        self._update_status()
+
+    def reload(self) -> None:
+        """Re-read the shown table, keeping filters and sorting."""
+        if self.model.table and self.ctx.db.is_open:
+            self.model.reload()
+
+    def clear_filters(self) -> None:
+        """Remove all column filters."""
+        self.header.clear_filters()
+        self.model.filters = {}
+        self.model.reload()
+
+    def _on_filter_changed(self, column: int, text: str) -> None:
+        if column < self.model.columnCount():
+            self.model.set_filter(column, text)
+
+    # ------------------------------------------------------------ status
+    def _update_buttons(self) -> None:
+        editable = self.model.editable and self.ctx.db.is_open
+        for button in (self.add_button, self.duplicate_button, self.delete_button):
+            button.setEnabled(editable)
+        if not self.ctx.db.is_open:
+            self.table_combo.clear()
+
+    def _update_status(self) -> None:
+        total = self.model.total_rows
+        if total == 0:
+            self.status_label.setText("0 - 0 of 0")
+        else:
+            first = self.view.rowAt(0) + 1
+            last_row = self.view.rowAt(self.view.viewport().height() - 1)
+            last = (last_row + 1) if last_row >= 0 else self.model.rowCount()
+            self.status_label.setText(f"{max(first, 1)} - {last} of {total}")
+        self.goto_spin.setMaximum(max(total, 1))
+
+    def _show_error(self, message: str) -> None:
+        QMessageBox.warning(self, "Database error", message)
+
+    # ----------------------------------------------------------- actions
+    def go_to_row(self, row_number: int) -> None:
+        """Scroll to a 1-based row number, loading rows as needed."""
+        if self.model.total_rows == 0:
+            return
+        row = min(max(row_number, 1), self.model.total_rows) - 1
+        self.model.ensure_loaded(row)
+        index = self.model.index(row, max(self.view.currentIndex().column(), 0))
+        self.view.setCurrentIndex(index)
+        self.view.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtCenter)
+        self._update_status()
+
+    def ask_go_to_row(self) -> None:
+        """Ask for a row number and jump there."""
+        number, ok = QInputDialog.getInt(self, "Go to row", "Row number:", 1, 1,
+                                         max(self.model.total_rows, 1))
+        if ok:
+            self.go_to_row(number)
+
+    def add_record(self) -> None:
+        """Insert a new row with default values and select it."""
+        row = self.model.insert_row()
+        if row is not None:
+            index = self.model.index(row, 0)
+            self.view.setCurrentIndex(index)
+            self.view.scrollTo(index)
+
+    def _selected_rows(self) -> list[int]:
+        rows = {index.row() for index in self.view.selectionModel().selectedIndexes()}
+        if not rows and self.view.currentIndex().isValid():
+            rows = {self.view.currentIndex().row()}
+        return sorted(rows)
+
+    def delete_records(self) -> None:
+        """Delete all rows that have a selected cell."""
+        rows = self._selected_rows()
+        if not rows:
+            return
+        if len(rows) > 1:
+            answer = QMessageBox.question(self, "Delete records", f"Delete {len(rows)} records?")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.model.delete_rows(rows)
+
+    def duplicate_record(self) -> None:
+        """Copy the current row."""
+        rows = self._selected_rows()
+        if rows:
+            new_row = self.model.duplicate_row(rows[0])
+            if new_row is not None:
+                index = self.model.index(new_row, 0)
+                self.view.setCurrentIndex(index)
+                self.view.scrollTo(index)
+
+    def set_selection_null(self) -> None:
+        """Set the selected cells to NULL."""
+        if not self.model.editable:
+            return
+        for index in self.view.selectionModel().selectedIndexes():
+            self.model.set_value(index.row(), index.column(), None)
+
+    def copy_selection(self) -> None:
+        """Copy the selected cells as tab-separated text (paste into a spreadsheet)."""
+        indexes = sorted(self.view.selectionModel().selectedIndexes(), key=lambda i: (i.row(), i.column()))
+        if not indexes:
+            return
+        rows: dict[int, list[str]] = {}
+        for index in indexes:
+            value = self.model.raw_value(index.row(), index.column())
+            text = "" if value is None else (value.hex() if isinstance(value, bytes) else str(value))
+            rows.setdefault(index.row(), []).append(text)
+        QGuiApplication.clipboard().setText("\n".join("\t".join(r) for r in rows.values()))
+
+    def _show_menu(self, pos: QPoint) -> None:
+        index = self.view.indexAt(pos)
+        menu = QMenu(self)
+        menu.addAction("Copy", self.copy_selection)
+        if self.model.editable and index.isValid():
+            menu.addAction("Set as NULL", self.set_selection_null)
+            menu.addSeparator()
+            menu.addAction("Duplicate Record", self.duplicate_record)
+            menu.addAction("Delete Record", self.delete_records)
+        menu.addSeparator()
+        if index.isValid():
+            value = self.model.raw_value(index.row(), index.column())
+            if not isinstance(value, bytes):
+                text = "NULL" if value is None else ("=" + str(value))
+                menu.addAction("Use as Filter", lambda: self._use_as_filter(index.column(), text))
+        menu.addAction("Clear Filters", self.clear_filters)
+        menu.exec(self.view.viewport().mapToGlobal(pos))
+
+    def _use_as_filter(self, column: int, text: str) -> None:
+        self.header.set_filter_text(column, text)
+        self.model.set_filter(column, text)
+
+    def select_cell(self, index: QModelIndex) -> None:
+        """Make ``index`` the current cell."""
+        self.view.selectionModel().setCurrentIndex(index, QItemSelectionModel.SelectionFlag.ClearAndSelect)
