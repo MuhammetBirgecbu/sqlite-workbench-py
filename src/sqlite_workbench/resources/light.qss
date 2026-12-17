@@ -1,0 +1,40 @@
+/* Light theme: small touches on top of the Fusion style. */
+
+QTabWidget::pane {
+    border: 1px solid #c8c8c8;
+}
+
+QTableView {
+    gridline-color: #dcdcdc;
+    selection-background-color: #cde3f7;
+    selection-color: #000000;
+}
+
+QHeaderView::section {
+    background-color: #f0f0f0;
+    border: 0px;
+    border-right: 1px solid #d0d0d0;
+    border-bottom: 1px solid #d0d0d0;
+    padding: 3px 6px;
+}
+
+QLineEdit#filterEdit {
+    border: 1px solid #c8c8c8;
+    border-radius: 2px;
+    padding: 0px 3px;
+    background: #ffffff;
+}
+
+QPlainTextEdit#sqlEditor {
+    background: #ffffff;
+    selection-background-color: #add6ff;
+    selection-color: #000000;
+}
+
+QToolBar {
+    spacing: 4px;
+}
+
+QStatusBar QLabel {
+    padding: 0px 6px;
+}

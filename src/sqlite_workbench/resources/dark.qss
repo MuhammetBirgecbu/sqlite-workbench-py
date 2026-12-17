@@ -1,0 +1,53 @@
+/* Dark theme: used together with the dark Fusion palette. */
+
+QTabWidget::pane {
+    border: 1px solid #3c3c3c;
+}
+
+QTableView {
+    gridline-color: #3a3a3a;
+    selection-background-color: #264f78;
+    selection-color: #ffffff;
+}
+
+QHeaderView::section {
+    background-color: #2d2d30;
+    color: #dcdcdc;
+    border: 0px;
+    border-right: 1px solid #3f3f46;
+    border-bottom: 1px solid #3f3f46;
+    padding: 3px 6px;
+}
+
+QLineEdit#filterEdit {
+    border: 1px solid #3f3f46;
+    border-radius: 2px;
+    padding: 0px 3px;
+    background: #1e1e1e;
+    color: #dcdcdc;
+}
+
+QPlainTextEdit#sqlEditor {
+    background: #1e1e1e;
+    color: #d4d4d4;
+    selection-background-color: #264f78;
+}
+
+QToolTip {
+    background-color: #2d2d30;
+    color: #dcdcdc;
+    border: 1px solid #3f3f46;
+}
+
+QMenu::item:selected {
+    background-color: #264f78;
+}
+
+QToolBar {
+    spacing: 4px;
+    border: 0px;
+}
+
+QStatusBar QLabel {
+    padding: 0px 6px;
+}
