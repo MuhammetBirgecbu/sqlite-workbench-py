@@ -297,6 +297,18 @@ class TableModel(QAbstractTableModel):
             self.error.emit(str(exc))
             return None
 
+    def plot_rows(self, indices: list[int]) -> list[tuple]:
+        """Fetch paired values in one query, including one overflow row."""
+        if not self.table:
+            return []
+        fields = ", ".join(quote_identifier(self.columns[i].name) for i in indices)
+        where, params = self._where()
+        sql = f"SELECT {fields} FROM {quote_identifier(self.table)}{where}"
+        if self.sort_column is not None:
+            direction = "DESC" if self.sort_order == Qt.SortOrder.DescendingOrder else "ASC"
+            sql += f" ORDER BY {quote_identifier(self.columns[self.sort_column].name)} {direction}"
+        return self.db.query(sql + " LIMIT 10001", params)
+
     def column_values(self, column: int) -> list[Any]:
         """All values of one column for the current filter and sort order (for plotting)."""
         if not self.table:

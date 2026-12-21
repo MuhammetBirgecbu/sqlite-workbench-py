@@ -6,7 +6,7 @@ from sqlite_workbench.utils.i18n import label as ui_text
 
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QAction, QGuiApplication
-from PySide6.QtWidgets import QMenu, QToolBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QHBoxLayout, QPushButton, QMenu, QToolBar, QVBoxLayout, QWidget
 
 from sqlite_workbench.core.schema import create_statement
 from sqlite_workbench.ui.context import AppContext
@@ -33,11 +33,48 @@ class StructureTab(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(toolbar)
+        self.start = QWidget()
+        intro = QVBoxLayout(self.start)
+        intro.addStretch()
+        self.hint = QLabel()
+        self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint.setWordWrap(True)
+        intro.addWidget(self.hint)
+        row = QHBoxLayout()
+        row.addStretch()
+        self.buttons = {}
+        for name in ("new_db", "open_db", "create_table", "import_sql"):
+            button = QPushButton(actions[name].text().replace("&", "").rstrip("."))
+            button.clicked.connect(lambda checked=False, key=name: actions[key].trigger())
+            self.buttons[name] = button
+            row.addWidget(button)
+        self.buttons["new_db"].setObjectName("primary")
+        row.addStretch()
+        intro.addLayout(row)
+        intro.addStretch()
+        layout.addWidget(self.start)
         layout.addWidget(self.tree)
+        self._refresh_start()
+        ctx.schema_changed.connect(self._refresh_start)
         self.tree.customContextMenuRequested.connect(self._show_menu)
         self.tree.itemDoubleClicked.connect(self._on_double_click)
         self.tree.currentItemChanged.connect(lambda *_: self._update_actions())
         ctx.schema_changed.connect(lambda: self.tree.load(ctx.schema))
+
+    def _refresh_start(self):
+        opened = self.ctx.db.is_open
+        empty = not opened or (self.ctx.schema is not None and not self.ctx.table_and_view_names())
+        self.start.setVisible(empty)
+        self.tree.setVisible(not empty)
+        if opened and self.ctx.db.read_only:
+            message = "This database is empty and read-only."
+        elif opened:
+            message = "Database ready. Create a table or run CREATE TABLE in the SQL tab."
+        else:
+            message = "Create a .db file or open an existing SQLite database."
+        self.hint.setText(ui_text(message))
+        for name, button in self.buttons.items():
+            button.setVisible((name in ("new_db", "open_db")) == (not opened or self.ctx.db.read_only))
 
     def selected_object(self) -> tuple[str, str] | None:
         """``(type, name)`` of the selected object, if any."""

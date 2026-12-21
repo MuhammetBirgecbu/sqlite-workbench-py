@@ -350,3 +350,72 @@ def test_csv_encoding(win):
     for encoding in ("utf-8-sig","utf-8","cp1254"):
         dialog.encoding_combo.setCurrentText(encoding)
         assert dialog._csv_options().encoding == encoding
+
+
+def test_plot_automatic_and_click(win):
+    from PySide6.QtTest import QTest
+    win.show()
+    win.tabs.setCurrentWidget(win.sql_tab)
+    win.show_plot()
+    win.sql_tab.current_editor().setPlainText(
+        "SELECT substr(month,6,2) AS Ay, revenue AS Gelir FROM sales_by_month ORDER BY month")
+    win.sql_tab.execute_all()
+    QApplication.processEvents()
+    p = win.plot_dock
+    assert p.x_combo.currentText() == "Ay" and p._checked_y() == [1]
+    assert len(p.figure.axes[0].patches) == 12
+    item = p.y_list.item(1)
+    for expected in ([], [1]):
+        QTest.mouseClick(p.y_list.viewport(), Qt.MouseButton.LeftButton,
+                         pos=p.y_list.visualItemRect(item).center())
+        assert p._checked_y() == expected
+        assert bool(p.figure.axes) == bool(expected)
+        assert p.hint.text()
+    win.hide()
+
+
+def test_plot_null_alignment_and_text(win):
+    win.show()
+    win.tabs.setCurrentWidget(win.sql_tab)
+    win.show_plot()
+    p = win.plot_dock
+    win.sql_tab.result_model.set_result(["month","a","b"], [("Jan",2,None),("Feb",None,4)])
+    p.y_list.item(2).setCheckState(Qt.CheckState.Checked)
+    bars = p.figure.axes[0].patches
+    assert len(bars) == 2 and bars[1].get_x() > 0.5
+    win.sql_tab.result_model.set_result(["name","text"], [("Jan","missing")])
+    p.y_list.item(1).setCheckState(Qt.CheckState.Checked)
+    assert not p.figure.axes and not p.save_button.isEnabled() and p.hint.text()
+    win.hide()
+
+
+def test_theme_and_start_screen(win, tmp_path, monkeypatch):
+    win.theme_combo.setCurrentIndex(1)
+    assert win.settings.theme == "dark"
+    win.change_theme("light")
+    assert win.theme_combo.currentData() == "light" and win.settings.theme == "light"
+    assert win.close_database()
+    assert not win.structure_tab.start.isHidden()
+    path = tmp_path / "new"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(path), ""))
+    monkeypatch.setattr(win, "create_table", lambda: None)
+    win.structure_tab.buttons["new_db"].click()
+    assert path.with_suffix(".db").exists()
+    assert not win.structure_tab.buttons["create_table"].isHidden()
+    win.ctx.db.execute("CREATE TABLE demo (id INTEGER PRIMARY KEY)")
+    win.ctx.refresh_schema()
+    assert win.structure_tab.start.isHidden()
+    win.ctx.db.commit()
+    assert win.open_database(str(path.with_suffix(".db")))
+    assert win.ctx.table_and_view_names() == ["demo"]
+
+
+def test_plot_filtered_table(win):
+    win.show()
+    win.browse_table("sales_by_month")
+    win.show_plot()
+    p = win.plot_dock
+    assert len(p.figure.axes[0].patches) == 12
+    win.browse_tab.model.set_filter(0, win.browse_tab.model.raw_value(0, 0))
+    assert len(p.figure.axes[0].patches) == 1
+    win.hide()

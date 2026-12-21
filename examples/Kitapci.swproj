@@ -1,0 +1,21 @@
+{
+  "database": "bookstore.db",
+  "read_only": true,
+  "browse_table": "books",
+  "current_tab": 0,
+  "sql_tabs": [
+    {
+      "title": "Aylık gelir",
+      "text": "SELECT substr(month, 6, 2) AS Ay, round(revenue, 2) AS Gelir\nFROM sales_by_month\nORDER BY month;\n"
+    },
+    {
+      "title": "Kitap fiyatları",
+      "text": "SELECT title AS Kitap, price AS Fiyat FROM books ORDER BY price DESC LIMIT 8;"
+    },
+    {
+      "title": "Aylık ortalama fiyat",
+      "text": "SELECT substr(o.order_date, 1, 7) AS Ay,\n       round(sum(i.quantity*b.price) / (1.0*sum(i.quantity)), 2) AS OrtalamaFiyat\nFROM orders AS o\nJOIN order_items AS i ON i.order_id=o.id\nJOIN books AS b ON b.id=i.book_id\nGROUP BY Ay ORDER BY Ay;"
+    }
+  ],
+  "version": 1
+}

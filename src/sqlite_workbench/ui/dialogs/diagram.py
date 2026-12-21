@@ -132,7 +132,8 @@ class Diagram(QDialog):
                     self.edges.append(edge)
                     self.scene.addItem(edge)
         row = QHBoxLayout()
-        row.addWidget(QLabel(tr("Drag tables to rearrange. Arrows point to referenced keys.")))
+        hint = tr("Drag tables to rearrange. Arrows point to referenced keys.") if self.edges else tr("No foreign keys. Add REFERENCES to connect tables.")
+        row.addWidget(QLabel(f"{len(tables)} {tr('tables')} · {len(self.edges)} FK    {hint}"))
         row.addStretch()
         for title, slot in [("−", lambda: self.view.scale(.85,.85)), ("+", lambda: self.view.scale(1.18,1.18)),
                             (tr("Fit"), self.fit), (tr("Save diagram"), self.save)]:

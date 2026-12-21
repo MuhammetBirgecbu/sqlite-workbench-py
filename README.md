@@ -1,6 +1,6 @@
 # SQLite Workbench
 
-**[Windows için indir (0.2.0 ZIP)](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases/download/v0.2.0/SQLiteWorkbench-0.2.0-Windows.zip)** · [Koyu temayı aç](#tema)
+**Sürüm 0.3.0** · [Windows sürümleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases) · [Tema](#tema)
 
 [![Windows ve Linux testleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml) · [MIT lisansı](LICENSE) · [Örnek sorgular](examples/sunum.sql)
 
@@ -14,14 +14,15 @@ SQLite Workbench, SQLite dosyalarını açmak, tablo tasarlamak ve kayıtları d
 
 ### Windows paketi
 
-1. Yukarıdaki **Windows için indir** bağlantısını kullanın. GitHub’daki **Code → Download ZIP** seçeneği yalnızca kaynak kodunu indirir.
+1. Sürümler sayfasında `SQLiteWorkbench-0.3.0-Windows.zip` dosyasını seçin veya size verilen 0.3.0 ZIP paketini kullanın. GitHub’daki **Code → Download ZIP** seçeneği yalnızca kaynak kodunu indirir.
 2. ZIP dosyasına sağ tıklayıp **Tümünü ayıkla** seçeneğini kullanın. Python kurmanız gerekmez.
 3. Çıkan `SQLiteWorkbench` klasöründe `SQLiteWorkbench.exe` dosyasına çift tıklayın. `_internal` klasörünü EXE ile birlikte tutun.
-4. `bookstore.db` dosyasını `demo.db` adıyla kopyalayın. Uygulamada **Ctrl+O** ile bu kopyayı açın.
+4. **Proje aç** ile `Kitapci.swproj` dosyasını seçin. İlk sekmede **F5** ile aylık gelir grafiğini oluşturun. Bu proje örneği salt okunur açar.
+5. Kayıt düzenlemek için `bookstore.db` dosyasını `demo.db` adıyla kopyalayın. Uygulamada **Ctrl+O** ile bu kopyayı açın.
 
 ### Tema
 
-İlk açılışta açık tema seçilidir. **Düzen → Tercihler → Tema → Koyu → Kaydet** yolunu izleyin. Tercihleri **Ctrl + virgül** ile de açabilirsiniz. Tema hemen değişir ve seçim o bilgisayarda saklanır. GitHub’ın görünüm ayarı uygulamayı etkilemez.
+İlk açılışta açık tema seçilidir. **Üst araç çubuğu → Tema → Koyu** veya **Ayarlar → Koyu** yolunu izleyin. Tercihleri **Ctrl + virgül** ile de açabilirsiniz. Tema hemen değişir ve seçim o bilgisayarda saklanır. GitHub’ın görünüm ayarı uygulamayı etkilemez.
 
 ### Kaynak koddan çalıştırma
 
@@ -40,13 +41,33 @@ macOS ve Linux üzerinde aynı komutlarda Python yolu olarak `.venv/bin/python`,
 
 Arayüz Türkçe açılır. İngilizceye geçmek için **Düzen → Tercihler → Dil** yolunu izleyip uygulamayı yeniden başlatın.
 
+## Yeni veritabanı
+
+**Ctrl+N** ile yeni bir dosya adı seçin. Uygulama ilk tablo formunu açar. SQL ile çalışmak isterseniz formu iptal edip **SQL çalıştır** sekmesinde aşağıdaki örneği F5 ile çalıştırın. Kalıcı kayıt için ana araç çubuğundaki **Kaydet** düğmesini kullanın.
+
+```sql
+CREATE TABLE urun (id INTEGER PRIMARY KEY, ad TEXT NOT NULL);
+CREATE TABLE satis (
+    id INTEGER PRIMARY KEY,
+    urun_id INTEGER NOT NULL REFERENCES urun(id),
+    tarih TEXT NOT NULL,
+    fiyat REAL NOT NULL CHECK (fiyat >= 0)
+);
+INSERT INTO urun VALUES (1, 'Defter');
+INSERT INTO satis VALUES (1, 1, '2026-01-02', 30), (2, 1, '2026-02-03', 35);
+SELECT substr(tarih, 1, 7) AS Ay, avg(fiyat) AS OrtalamaFiyat
+FROM satis GROUP BY Ay ORDER BY Ay;
+```
+
+**Grafik** düğmesiyle sonucu açın. X ekseni zaman veya kategori, Y ekseni sayısal ölçüm içindir. Y listesindeki satırı tıklamak seçimi değiştirir. Sorgu sonucu ve tablo grafiği en fazla 10.000 satır gösterir. **İlişki diyagramı** (Ctrl+Shift+D) tabloların yabancı anahtarlarını çizer. **Şema** paneli nesneleri listeler.
+
 ## Kitapçı örneği
 
 1. **Veritabanı yapısı** sekmesinden `books` tablosuna çift tıklayın. Örnek dosyada 14 kitap ve 8 yazar bulunur.
 2. **Yeni kayıt** ile *Sessiz Ev* başlığını girin, yazar listesinden Orhan Pamuk’u seçin ve yıl olarak 1983 yazın. Formdaki Kaydet işlemi kaydı bekleyen değişikliklere ekler.
 3. Arama kutusuna `Sessiz Ev` yazın. Filtreyi temizleyin. Ana araç çubuğundaki **Geri al** düğmesiyle ilk 14 kayda dönün. Kalıcı değişiklik için **Kaydet** veya Ctrl+S kullanın.
 4. **İlişki diyagramı** düğmesiyle altı tabloyu ve dört yabancı anahtar ilişkisini inceleyin. Tabloları sürükleyebilir ve diyagramı PNG, PDF veya SVG olarak kaydedebilirsiniz.
-5. **SQL çalıştır** sekmesinde [sunum sorgularını](examples/sunum.sql) açın. Son sorguyu çalıştırın. Grafik panelinde X olarak Ay, Y olarak Gelir ve tür olarak Sütun seçin.
+5. **SQL çalıştır** sekmesinde [sunum sorgularını](examples/sunum.sql) açın. Son sorguyu çalıştırın. Grafik düğmesine basın. X için Ay ve Y için Gelir otomatik seçilir. Kitap fiyatlarının aylık ortalaması için Kitapci.swproj içindeki üçüncü sekmeyi kullanın. Bu hesap, sipariş adetlerini ve güncel katalog fiyatlarını kullanır.
 
 | Veritabanı yapısı | Tablo tasarımı |
 |---|---|

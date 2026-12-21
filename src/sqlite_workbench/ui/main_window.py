@@ -10,6 +10,7 @@ from PySide6.QtCore import QModelIndex, Qt
 from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFileDialog,
     QLabel,
     QMainWindow,
@@ -194,10 +195,10 @@ class MainWindow(QMainWindow):
             lambda index: self._show_cell(self.browse_tab.model, index))
         self.sql_tab.current_cell_changed.connect(
             lambda index: self._show_cell(self.sql_tab.result_model, index))
-        self.browse_tab.table_combo.currentTextChanged.connect(
-            lambda _name: self.tabs.currentIndex() == TAB_BROWSE and self.plot_dock.set_model(self.browse_tab.model))
+        self.browse_tab.model.modelReset.connect(
+            lambda: self.tabs.currentIndex() == TAB_BROWSE and self.plot_dock.set_model(self.browse_tab.model))
         self.sql_tab.result_model.modelReset.connect(
-            lambda: self.plot_dock.set_model(self.sql_tab.result_model))
+            lambda: self.tabs.currentIndex() == TAB_SQL and self.plot_dock.set_model(self.sql_tab.result_model))
         self.browse_tab.model.modelReset.connect(
             lambda: self.edit_cell_dock.show_cell(self.browse_tab.model, QModelIndex()))
         self.plot_dock.visibilityChanged.connect(lambda visible: visible and self.plot_dock.draw())
@@ -248,6 +249,11 @@ class MainWindow(QMainWindow):
         view_menu.addSeparator()
         view_menu.addAction(a["reset_layout"])
 
+        settings_menu = self.menuBar().addMenu(ui_text("Settings"))
+        settings_menu.addAction(a["preferences"])
+        for theme, label in [("light", "Light"), ("dark", "Dark")]:
+            settings_menu.addAction(ui_text(label), lambda checked=False, t=theme: self.change_theme(t))
+
         self.diagram_action = self._action(ui_text("ER Diagram"), self.show_diagram, "Ctrl+Shift+D")
         tools_menu = self.menuBar().addMenu(ui_text("&Tools"))
         tools_menu.addAction(self.diagram_action)
@@ -257,7 +263,22 @@ class MainWindow(QMainWindow):
         help_menu = self.menuBar().addMenu(ui_text("&Help"))
         help_menu.addAction(a["about"])
 
+    def change_theme(self, theme):
+        if theme != self.settings.theme:
+            self.settings.theme = theme
+            self.apply_settings()
+
+    def show_plot(self):
+        if self.tabs.currentIndex() not in (TAB_SQL, TAB_BROWSE):
+            self.tabs.setCurrentIndex(TAB_BROWSE)
+        self.plot_dock.show()
+        self.plot_dock.raise_()
+        self.plot_dock.draw()
+
     def show_diagram(self):
+        if not self.ctx.schema or not self.ctx.schema.tables:
+            QMessageBox.information(self, ui_text("ER Diagram"), ui_text("Create a table first."))
+            return
         from sqlite_workbench.ui.dialogs.diagram import Diagram
         Diagram(self.ctx, self).exec()
 
@@ -290,10 +311,20 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self.actions["write"])
         toolbar.addAction(self.actions["revert"])
         toolbar.addSeparator()
+        toolbar.addAction(self.diagram_action)
+        toolbar.addAction(ui_text("Plot"), self.show_plot)
+        toolbar.addWidget(QLabel(ui_text("Theme:")))
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItem(ui_text("Light"), "light")
+        self.theme_combo.addItem(ui_text("Dark"), "dark")
+        self.theme_combo.setCurrentIndex(self.theme_combo.findData(self.settings.theme))
+        self.theme_combo.currentIndexChanged.connect(
+            lambda i: self.change_theme(self.theme_combo.itemData(i)))
+        toolbar.addWidget(self.theme_combo)
+        toolbar.addAction(self.actions["preferences"])
+        toolbar.addSeparator()
         toolbar.addAction(self.actions["open_project"])
         toolbar.addAction(self.actions["save_project"])
-        toolbar.addSeparator()
-        toolbar.addAction(self.diagram_action)
 
     def _create_status_bar(self) -> None:
         self.read_only_label = QLabel(ui_text("Read only"))
@@ -414,16 +445,19 @@ class MainWindow(QMainWindow):
     def _after_open(self, path: str | None) -> None:
         if path:
             self.settings.add_recent_file(path)
+        self.sql_tab.result_model.set_result([], [])
+        self.plot_dock.set_model(None)
+        self.tabs.setCurrentIndex(TAB_STRUCTURE)
         self.ctx.refresh_schema()
         self.pragmas_tab.load()
         self.statusBar().showMessage(str(Path(path).name if path else ":memory:"), 5000)
-        if self.tabs.currentIndex() == TAB_PRAGMAS:
-            self.tabs.setCurrentIndex(TAB_STRUCTURE)
 
     def close_database(self) -> bool:
         """Close the open database (asking about pending changes first)."""
         if not self.maybe_save():
             return False
+        self.sql_tab.result_model.set_result([], [])
+        self.plot_dock.set_model(None)
         self.ctx.db.close()
         self.project_path = None
         self.ctx.refresh_schema()
@@ -464,6 +498,9 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as exc:
             self._error(ui_text("Open Project"), exc)
             return False
+        if Path(project.database).suffix.lower() == PROJECT_SUFFIX:
+            self._error(ui_text("Open Project"), ui_text("Choose a database file"))
+            return False
         if not self.open_database(project.database, project.read_only):
             return False
         self.project_path = path
@@ -471,6 +508,9 @@ class MainWindow(QMainWindow):
         self.sql_tab.editor_tabs.setCurrentIndex(min(project.current_tab, self.sql_tab.editor_tabs.count() - 1))
         if project.browse_table:
             self.browse_tab.select_table(project.browse_table)
+        if project.sql_tabs:
+            self.tabs.setCurrentIndex(TAB_SQL)
+            self.show_plot()
         self.settings.add_recent_file(path)
         return True
 
@@ -648,6 +688,7 @@ class MainWindow(QMainWindow):
         if isinstance(app, QApplication):
             apply_theme(app, self.settings.theme, self.settings.font_size)
         DisplayOptions.null_text = self.settings.null_text
+        self.theme_combo.setCurrentIndex(self.theme_combo.findData(self.settings.theme))
         self.sql_tab.apply_settings(self.settings.theme == "dark", self.settings.editor_font_size)
         self.browse_tab.view.viewport().update()
         self.plot_dock.draw()
