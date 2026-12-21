@@ -23,6 +23,7 @@ class Settings:
     @language.setter
     def language(self, value: str) -> None:
         self._qs.setValue("appearance/language", value)
+        self._qs.sync()
 
     @property
     def theme(self) -> str:

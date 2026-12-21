@@ -1,6 +1,6 @@
 # SQLite Workbench
 
-**Sürüm 0.3.0** · [Windows sürümleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases) · [Tema](#tema)
+**[Windows için indir · 0.3.1 ZIP](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases/download/v0.3.1/SQLiteWorkbench-0.3.1-Windows.zip)** · [Windows sürümleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases) · [Tema](#tema)
 
 [![Windows ve Linux testleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml) · [MIT lisansı](LICENSE) · [Örnek sorgular](examples/sunum.sql)
 
@@ -14,7 +14,7 @@ SQLite Workbench, SQLite dosyalarını açmak, tablo tasarlamak ve kayıtları d
 
 ### Windows paketi
 
-1. Sürümler sayfasında `SQLiteWorkbench-0.3.0-Windows.zip` dosyasını seçin veya size verilen 0.3.0 ZIP paketini kullanın. GitHub’daki **Code → Download ZIP** seçeneği yalnızca kaynak kodunu indirir.
+1. Sürümler sayfasında `SQLiteWorkbench-0.3.1-Windows.zip` dosyasını seçin veya size verilen 0.3.1 ZIP paketini kullanın. GitHub’daki **Code → Download ZIP** seçeneği yalnızca kaynak kodunu indirir.
 2. ZIP dosyasına sağ tıklayıp **Tümünü ayıkla** seçeneğini kullanın. Python kurmanız gerekmez.
 3. Çıkan `SQLiteWorkbench` klasöründe `SQLiteWorkbench.exe` dosyasına çift tıklayın. `_internal` klasörünü EXE ile birlikte tutun.
 4. **Proje aç** ile `Kitapci.swproj` dosyasını seçin. İlk sekmede **F5** ile aylık gelir grafiğini oluşturun. Bu proje örneği salt okunur açar.
@@ -39,7 +39,13 @@ Copy-Item examples\bookstore.db demo.db
 
 macOS ve Linux üzerinde aynı komutlarda Python yolu olarak `.venv/bin/python`, kopyalama için `cp examples/bookstore.db demo.db` kullanın. Klasörü taşırsanız sanal ortamı yeni konumda yeniden oluşturun.
 
-Arayüz Türkçe açılır. İngilizceye geçmek için **Düzen → Tercihler → Dil** yolunu izleyip uygulamayı yeniden başlatın.
+### Türkçe / English
+
+Üst çubukta **Türkçe → English** seçin. **Ayarlar → Dil** veya **Tercihler → Dil → Kaydet** de aynı işlemi yapar. Menüler ve araçlar hemen değişir. SQL sorguları, veriler ve proje sekmelerinin adları yazıldığı dilde kalır.
+
+To switch languages, choose **English** in the toolbar or use **Settings → Language**. The change takes effect immediately and persists after you close the app.
+
+![English interface](docs/screenshots/english.png)
 
 ## Yeni veritabanı
 
@@ -100,6 +106,8 @@ FROM satis GROUP BY Ay ORDER BY Ay;
 | Ctrl+C | SQL sonuçlarını sütun başlıklarıyla kopyala |
 
 ## Mimari ve testler
+
+Uygulama mantığını, PySide6 arayüzünü, SQLite erişimini ve Matplotlib grafiklerini Python ile geliştirdik. `resources` altındaki QSS dosyaları tema kurallarını, SQL dosyaları örnek sorguları, JSON biçimindeki `.swproj` dosyaları ise proje ayarlarını içerir. Python’un `sqlite3` modülü SQLite motorunu kullanır.
 
 `src/sqlite_workbench/core` bağlantıları, işlemleri, şema bilgisini ve dosya aktarımını yönetir. Bu katman Qt kullanmaz. `models` sorgu sonuçlarını ve düzenlenebilir tabloları Qt görünümlerine sunar. `ui` içinde sekmeler, iletişim kutuları ve paneller bulunur. `utils` kullanıcı ayarlarını, dili ve temayı yönetir.
 

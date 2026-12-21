@@ -42,9 +42,9 @@ from sqlite_workbench.utils.sql_highlighter import SqlHighlighter
 
 # Grid columns
 NAME, TYPE, NN, PK, AI, UNIQUE, DEFAULT, CHECK, COLLATE, FOREIGN_KEY = range(10)
-HEADERS = [ui_text("Name"), ui_text("Type"), "NN", "PK", "AI", "U", ui_text("Default"), ui_text("Check"), ui_text("Collation"), ui_text("Foreign Key")]
-TOOLTIPS = ["Column name", "Data type", "Not null", "Primary key", "Autoincrement", ui_text("Unique"),
-            "Default value", "Check constraint", ui_text("Collation"), "Foreign key: table(column) [clause]"]
+HEADERS = ["Name", "Type", "NN", "PK", "AI", "U", "Default", "Check", "Collation", "Foreign Key"]
+TOOLTIPS = ["Column name", "Data type", "Not null", "Primary key", "Autoincrement", "Unique",
+            "Default value", "Check constraint", "Collation", "Foreign key: table(column) [clause]"]
 CHECKBOX_COLUMNS = (NN, PK, AI, UNIQUE)
 COLLATIONS = ("", "BINARY", "NOCASE", "RTRIM")
 _FK_RE = re.compile(r'^\s*("(?:[^"]|"")+"|[^\s(]+)\s*(?:\(\s*("(?:[^"]|"")+"|[^)\s]+)\s*\))?\s*(.*)$')
@@ -119,9 +119,9 @@ class TableDialog(QDialog):
         buttons_row.addStretch()
 
         self.grid = QTableWidget(0, len(HEADERS))
-        self.grid.setHorizontalHeaderLabels(HEADERS)
+        self.grid.setHorizontalHeaderLabels([ui_text(h) for h in HEADERS])
         for column, tip in enumerate(TOOLTIPS):
-            self.grid.horizontalHeaderItem(column).setToolTip(tip)
+            self.grid.horizontalHeaderItem(column).setToolTip(ui_text(tip))
         header = self.grid.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         for column in CHECKBOX_COLUMNS:

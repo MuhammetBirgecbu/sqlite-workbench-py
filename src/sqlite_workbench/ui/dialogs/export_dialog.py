@@ -28,8 +28,8 @@ from sqlite_workbench.core.exporters import CsvExportOptions, export_csv, export
 from sqlite_workbench.ui.context import AppContext
 
 FORMAT_CSV, FORMAT_JSON, FORMAT_SQL = "csv", "json", "sql"
-TITLES = {FORMAT_CSV: ui_text("Export data as CSV"), FORMAT_JSON: ui_text("Export data as JSON"),
-          FORMAT_SQL: ui_text("Export SQL")}
+TITLES = {FORMAT_CSV: "Export data as CSV", FORMAT_JSON: "Export data as JSON",
+          FORMAT_SQL: "Export SQL"}
 NEWLINES = {"Windows: CR+LF (\\r\\n)": "\r\n", "Unix: LF (\\n)": "\n"}
 
 
@@ -41,7 +41,7 @@ class ExportDialog(QDialog):
         super().__init__(parent)
         self.ctx = ctx
         self.fmt = fmt
-        self.setWindowTitle(TITLES[fmt])
+        self.setWindowTitle(ui_text(TITLES[fmt]))
         self.resize(520, 460)
 
         names = ctx.table_and_view_names() if fmt != FORMAT_SQL else [

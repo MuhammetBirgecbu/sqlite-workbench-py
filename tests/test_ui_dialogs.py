@@ -37,6 +37,7 @@ def window(app: QApplication, tmp_path: Path) -> Iterator[MainWindow]:
     from create_sample_db import create_sample_db
 
     settings = Settings(QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat))
+    settings.language = "en"  # Verify English dialog labels.
     win = MainWindow(settings)
     win.open_database(str(create_sample_db(tmp_path / "bookstore.db", customers=20, orders=30)))
     yield win

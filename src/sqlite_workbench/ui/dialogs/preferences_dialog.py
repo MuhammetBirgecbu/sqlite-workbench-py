@@ -55,7 +55,7 @@ class PreferencesDialog(QDialog):
         self.language.addItem("Türkçe", "tr")
         self.language.addItem("English", "en")
         self.language.setCurrentIndex(self.language.findData(settings.language))
-        form.addRow(ui_text("Language (restart):"), self.language)
+        form.addRow(ui_text("Language:"), self.language)
         form.addRow(ui_text("Theme:"), self.theme_combo)
         form.addRow(ui_text("Application font size:"), self.font_spin)
         form.addRow(ui_text("SQL editor font size:"), self.editor_font_spin)

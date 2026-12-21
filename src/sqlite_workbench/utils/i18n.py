@@ -1,4 +1,5 @@
-"""English source labels with a Turkish desktop locale selected at startup."""
+"""English source labels with a Turkish desktop locale with live switching."""
+from contextlib import contextmanager
 from PySide6.QtCore import QTranslator
 from sqlite_workbench.utils.settings import Settings
 
@@ -133,7 +134,8 @@ TR = {
     "Theme:": "Tema",
     "Light": "Açık",
     "Dark": "Koyu",
-    "Language (restart):": "Dil (yeniden başlatınca)",
+    "Language:": "Dil",
+    "Language": "Dil",
     "System default": "Sistem varsayılanı",
     "Default location:": "Varsayılan klasör",
     "Application font size:": "Yazı boyutu",
@@ -255,9 +257,25 @@ class ButtonTranslator(QTranslator):
         return sourceText
 
 
-def configure(app):
+@contextmanager
+def source_labels():
+    """Keep stable English keys when constructing the main window."""
     global _language
-    _language = Settings().language
-    if _language == "tr":
+    previous = _language
+    _language = "en"
+    try:
+        yield
+    finally:
+        _language = previous
+
+
+def configure(app, language=None):
+    global _language
+    _language = language or Settings().language
+    translator = getattr(app, "button_translator", None)
+    if _language == "tr" and translator is None:
         app.button_translator = ButtonTranslator(app)
         app.installTranslator(app.button_translator)
+    elif _language != "tr" and translator is not None:
+        app.removeTranslator(translator)
+        app.button_translator = None

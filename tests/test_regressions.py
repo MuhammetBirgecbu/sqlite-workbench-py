@@ -170,7 +170,9 @@ def win(file_db, tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([])
     path = file_db.path
     file_db.close()
-    w = MainWindow(Settings(QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)))
+    settings = Settings(QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat))
+    settings.language = "en"  # Existing menu/SQL tests assert English text.
+    w = MainWindow(settings)
     assert w.open_database(str(path))
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: pytest.fail(str(args[2])))
     yield w
@@ -419,3 +421,72 @@ def test_plot_filtered_table(win):
     win.browse_tab.model.set_filter(0, win.browse_tab.model.raw_value(0, 0))
     assert len(p.figure.axes[0].patches) == 1
     win.hide()
+
+
+def test_live_language_save_and_cancel(win, tmp_path):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QDialogButtonBox
+    from sqlite_workbench.ui.dialogs.preferences_dialog import PreferencesDialog
+
+    win.change_language("tr")
+    win.tabs.setCurrentWidget(win.sql_tab)
+    editor = win.sql_tab.current_editor()
+    editor.setPlainText("SELECT 'Ayarlar' AS Tema")
+    win.sql_tab.execute_all()
+    win.ctx.db.execute("INSERT INTO authors(name) VALUES ('Koyu')")
+    before = win.ctx.db.query_value("SELECT count(*) FROM authors")
+    assert win.tabs.tabText(3) == "SQL çalıştır"
+
+    def select(code, button):
+        def choose():
+            dialog = QApplication.activeModalWidget()
+            if not isinstance(dialog, PreferencesDialog):
+                return
+            dialog.language.setCurrentIndex(dialog.language.findData(code))
+            dialog.findChild(QDialogButtonBox).button(button).click()
+        QTimer.singleShot(0, choose)
+        win.show_preferences()
+
+    select("en", QDialogButtonBox.StandardButton.Save)
+    reloaded = Settings(QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat))
+    assert reloaded.language == "en"
+    assert win.language_combo.currentData() == "en"
+    assert win.tabs.tabText(3) == "Execute SQL"
+    assert win.structure_tab.tree.topLevelItem(0).text(0).startswith("Tables")
+    assert win.theme_combo.itemText(1) == "Dark"
+    assert win.actions["preferences"].text() == "&Preferences..."
+    assert win.menuBar().actions()[0].text() == "&File"
+    assert win.plot_dock.windowTitle() == "Plot"
+    assert win.plot_dock.y_list.item(0).text() == "Tema"
+    assert win.sql_tab.result_model.raw_value(0,0) == "Ayarlar"
+    assert win.sql_tab.current_editor() is editor
+    assert editor.toPlainText() == "SELECT 'Ayarlar' AS Tema"
+    assert win.ctx.db.query_value("SELECT count(*) FROM authors") == before
+    assert win.ctx.db.has_unsaved_changes
+    select("tr", QDialogButtonBox.StandardButton.Cancel)
+    assert win.settings.language == "en"
+    assert win.tabs.tabText(3) == "Execute SQL"
+    win.language_combo.setCurrentIndex(0)
+    assert win.tabs.tabText(3) == "SQL çalıştır"
+    assert win.menuBar().actions()[0].text() == "&Dosya"
+    assert win.plot_dock.windowTitle() == "Grafik"
+    assert win.settings.language == "tr"
+
+
+@pytest.mark.parametrize("code, expected, header", [("tr", "Ayarlar", "Ad"), ("en", "Settings", "Name")])
+def test_saved_language_on_startup(tmp_path, code, expected, header):
+    from sqlite_workbench.ui.dialogs.table_dialog import TableDialog
+    app = QApplication.instance() or QApplication([])
+    path = str(tmp_path / "fresh.ini")
+    prefs = Settings(QSettings(path, QSettings.Format.IniFormat))
+    prefs.language = code
+    w = MainWindow(Settings(QSettings(path, QSettings.Format.IniFormat)))
+    assert w.language_combo.currentData() == code
+    assert expected in [a.text() for a in w.menuBar().actions()]
+    w.new_memory_database()
+    dialog = TableDialog(w.ctx, parent=w)
+    assert dialog.grid.horizontalHeaderItem(0).text() == header
+    dialog.reject()
+    w.ctx.db.close()
+    w.deleteLater()
+    app.processEvents()

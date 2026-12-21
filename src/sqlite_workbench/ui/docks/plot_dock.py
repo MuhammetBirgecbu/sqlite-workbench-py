@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 PLOT_TYPES = ("Line", "Scatter", "Bar")
-ROW_NUMBER = ui_text("<row number>")
+ROW_NUMBER = "<row number>"
 
 
 def to_number(value: Any) -> float | None:
@@ -135,7 +135,7 @@ class PlotDock(QDockWidget):
         self.x_combo.blockSignals(True)
         self.y_list.blockSignals(True)
         self.x_combo.clear()
-        self.x_combo.addItem(ROW_NUMBER)
+        self.x_combo.addItem(ui_text(ROW_NUMBER))
         self.x_combo.addItems(names)
         self.x_combo.setCurrentIndex(x)
         self.y_list.clear()

@@ -22,7 +22,7 @@ def one_line(sql: str | None) -> str:
 class SchemaTree(QTreeWidget):
     """Shows a :class:`Schema`. Columns: Name, Type, Schema (CREATE statement)."""
 
-    GROUPS = (("table", ui_text("Tables")), ("index", ui_text("Indices")), ("view", ui_text("Views")), ("trigger", ui_text("Triggers")))
+    GROUPS = (("table", "Tables"), ("index", "Indices"), ("view", "Views"), ("trigger", "Triggers"))
 
     def __init__(self, show_schema_column: bool = True, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -48,6 +48,14 @@ class SchemaTree(QTreeWidget):
             "column": style.standardIcon(QStyle.StandardPixmap.SP_FileIcon),
         }
 
+    def retranslate(self):
+        headers = [ui_text(k) for k in ("Name", "Type", "Schema")]
+        self.setHeaderLabels(headers[:self.columnCount()])
+        for i in range(self.topLevelItemCount()):
+            group = self.topLevelItem(i)
+            title = dict(self.GROUPS)[group.data(0, ROLE_NAME)]
+            group.setText(0, f"{ui_text(title)} ({group.childCount()})")
+
     def load(self, schema: Schema | None) -> None:
         """Rebuild the tree, keeping expanded groups/objects expanded."""
         expanded = self._expanded_keys()
@@ -59,7 +67,7 @@ class SchemaTree(QTreeWidget):
                    "view": schema.views, "trigger": schema.triggers}
         for obj_type, title in self.GROUPS:
             items = objects[obj_type]
-            group = QTreeWidgetItem(self, [f"{title} ({len(items)})"])
+            group = QTreeWidgetItem(self, [f"{ui_text(title)} ({len(items)})"])
             group.setIcon(0, self._icons["group"])
             group.setData(0, ROLE_TYPE, "group")
             group.setData(0, ROLE_NAME, obj_type)

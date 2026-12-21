@@ -75,4 +75,7 @@ with TemporaryDirectory() as tmp:
     w.plot_dock.draw()
     w.plot_dock.canvas.draw()
     capture(w, "sql")
+    w.change_language("en")
+    w.plot_dock.canvas.draw()
+    capture(w, "english")
     w.ctx.db.close()

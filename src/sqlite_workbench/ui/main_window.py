@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from sqlite_workbench.utils import i18n
 from sqlite_workbench.utils.i18n import label as ui_text
 
 from pathlib import Path
@@ -14,6 +15,9 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QLabel,
     QMainWindow,
+    QDockWidget,
+    QPushButton,
+    QLineEdit,
     QMenu,
     QMessageBox,
     QStyle,
@@ -63,12 +67,15 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         DisplayOptions.null_text = self.settings.null_text
 
-        self._create_actions()
-        self._create_tabs()
-        self._create_docks()
-        self._create_menus()
-        self._create_toolbar()
-        self._create_status_bar()
+        with i18n.source_labels():
+            self._create_actions()
+            self._create_tabs()
+            self._create_docks()
+            self._create_menus()
+            self._create_toolbar()
+            self._create_status_bar()
+            self._capture_labels()
+        self._retranslate()
 
         self.ctx.state_changed.connect(self._update_state)
         self._default_layout = self.saveState()
@@ -251,6 +258,9 @@ class MainWindow(QMainWindow):
 
         settings_menu = self.menuBar().addMenu(ui_text("Settings"))
         settings_menu.addAction(a["preferences"])
+        language_menu = settings_menu.addMenu(ui_text("Language"))
+        for code, name in (("tr", "Türkçe"), ("en", "English")):
+            language_menu.addAction(name, lambda checked=False, c=code: self.change_language(c))
         for theme, label in [("light", "Light"), ("dark", "Dark")]:
             settings_menu.addAction(ui_text(label), lambda checked=False, t=theme: self.change_theme(t))
 
@@ -321,6 +331,13 @@ class MainWindow(QMainWindow):
         self.theme_combo.currentIndexChanged.connect(
             lambda i: self.change_theme(self.theme_combo.itemData(i)))
         toolbar.addWidget(self.theme_combo)
+        self.language_combo = QComboBox()
+        self.language_combo.addItem("Türkçe", "tr")
+        self.language_combo.addItem("English", "en")
+        self.language_combo.setCurrentIndex(self.language_combo.findData(self.settings.language))
+        self.language_combo.currentIndexChanged.connect(
+            lambda i: self.change_language(self.language_combo.itemData(i)))
+        toolbar.addWidget(self.language_combo)
         toolbar.addAction(self.actions["preferences"])
         toolbar.addSeparator()
         toolbar.addAction(self.actions["open_project"])
@@ -677,9 +694,59 @@ class MainWindow(QMainWindow):
         self.browse_tab.ask_go_to_row()
 
     # ---------------------------------------------------------- settings
+    def _capture_labels(self):
+        # Bind static controls once, before a database or SQL file can supply text.
+        # Do not translate column names, editor contents, paths or user tab titles.
+        self._labels = []
+        for cls, prop in ((QAction, "text"), (QMenu, "title"), (QPushButton, "text"),
+                          (QLabel, "text"), (QDockWidget, "windowTitle")):
+            for widget in self.findChildren(cls):
+                key = widget.property(prop)
+                if key in i18n.TR and widget not in (self.structure_tab.hint, self.plot_dock.hint,
+                                                     self.edit_cell_dock.info_label):
+                    self._labels.append((widget, prop, key))
+        self._tab_keys = [self.tabs.tabText(i) for i in range(self.tabs.count())]
+
+    def change_language(self, code):
+        self.settings.language = code
+        self._retranslate()
+        self.plot_dock.draw()
+
+    def _retranslate(self):
+        from sqlite_workbench.ui.docks.plot_dock import PLOT_TYPES, ROW_NUMBER
+        i18n.configure(QApplication.instance(), self.settings.language)
+        for widget, prop, key in self._labels:
+            widget.setProperty(prop, ui_text(key))
+        for i, key in enumerate(self._tab_keys):
+            self.tabs.setTabText(i, ui_text(key))
+        for name, button in self.structure_tab.buttons.items():
+            button.setText(self.actions[name].text().replace("&", "").rstrip("."))
+        self.structure_tab._refresh_start()
+        self.structure_tab._update_actions()
+        for tree in (self.structure_tab.tree, self.schema_dock.tree):
+            tree.retranslate()
+        self.browse_tab.search.setPlaceholderText(ui_text("Search all columns"))
+        for box in self.browse_tab.findChildren(QLineEdit, "filterEdit"):
+            box.setPlaceholderText(ui_text("Filter"))
+        for combo, keys in ((self.theme_combo, ("Light", "Dark")),
+                            (self.plot_dock.type_combo, PLOT_TYPES),
+                            (self.plot_dock.x_combo, (ROW_NUMBER,)),
+                            (self.edit_cell_dock.mode_combo, ("Text", "Binary", "Image")),
+                            (self.sql_log_dock.source_combo, ("User", "Application"))):
+            for i, key in enumerate(keys[:combo.count()]):
+                combo.setItemText(i, ui_text(key))
+        if self.edit_cell_dock.info_label.text() in ("No cell selected", i18n.TR["No cell selected"]):
+            self.edit_cell_dock.info_label.setText(ui_text("No cell selected"))
+        if not self.plot_dock._column_names():
+            self.plot_dock.hint.setText(ui_text("Run a query or open a table to plot data."))
+        self.language_combo.blockSignals(True)
+        self.language_combo.setCurrentIndex(self.language_combo.findData(self.settings.language))
+        self.language_combo.blockSignals(False)
+
     def show_preferences(self) -> None:
         """Show the Preferences dialog and apply the new settings."""
         if PreferencesDialog(self.settings, self).exec():
+            self._retranslate()
             self.apply_settings()
 
     def apply_settings(self) -> None:
