@@ -74,15 +74,19 @@ class TableModel(QAbstractTableModel):
             self.editable = bool(self.key_columns) and not self.db.read_only
         self.reload()
 
-    def reload(self) -> None:
-        """Re-read the row count and the first chunk (after filters, sorting or edits)."""
+    def reload(self, recount: bool = True) -> None:
+        """Re-read the row count (unless ``recount=False``) and the first chunk."""
         self.beginResetModel()
+        previous_total = self._total
         self._rows, self._keys, self._total = [], [], 0
         if self.table:
             try:
                 where, params = self._where()
-                self._total = int(self.db.query_value(
-                    f"SELECT count(*) FROM {quote_identifier(self.table)}{where}", params) or 0)
+                if recount:
+                    self._total = int(self.db.query_value(
+                        f"SELECT count(*) FROM {quote_identifier(self.table)}{where}", params) or 0)
+                else:
+                    self._total = previous_total
                 self._fetch(self.CHUNK_SIZE)
             except DatabaseError as exc:
                 self._total = 0
@@ -197,7 +201,7 @@ class TableModel(QAbstractTableModel):
         """Sort by a column using ``ORDER BY`` in the database (a negative column = unsorted)."""
         self.sort_column = column if 0 <= column < len(self.columns) else None
         self.sort_order = order
-        self.reload()
+        self.reload(recount=False)
 
     # --------------------------------------------------------- editing
     def raw_value(self, row: int, column: int) -> Any:
