@@ -52,6 +52,7 @@ class TableModel(QAbstractTableModel):
         self.sort_order = Qt.SortOrder.AscendingOrder
         self._rows: list[list[Any]] = []
         self._keys: list[tuple[Any, ...]] = []
+        self._last_key: Any = None
         self._total = 0
 
     # ----------------------------------------------------------- loading
@@ -78,7 +79,7 @@ class TableModel(QAbstractTableModel):
         """Re-read the row count (unless ``recount=False``) and the first chunk."""
         self.beginResetModel()
         previous_total = self._total
-        self._rows, self._keys, self._total = [], [], 0
+        self._rows, self._keys, self._last_key, self._total = [], [], None, 0
         if self.table:
             try:
                 where, params = self._where()
@@ -106,11 +107,30 @@ class TableModel(QAbstractTableModel):
         self.search = text
         self.reload()
 
+    def _uses_keyset(self) -> bool:
+        """True when paging can use ``rowid > last_key`` instead of ``OFFSET``."""
+        return (
+            self.sort_column is None
+            and len(self.key_columns) == 1
+            and self.key_columns[0] in ("_rowid_", "rowid", "oid")
+        )
+
+    @staticmethod
+    def _key_sql(key: str) -> str:
+        return key if key == "_rowid_" else quote_identifier(key)
+
     def _select_sql(self) -> tuple[str, list[Any]]:
-        keys = ", ".join(quote_identifier(k) if k != "_rowid_" else "_rowid_" for k in self.key_columns)
+        keys = ", ".join(self._key_sql(k) for k in self.key_columns)
         cols = ", ".join(quote_identifier(c.name) for c in self.columns)
         select_list = f"{keys}, {cols}" if keys else cols
         where, params = self._where()
+        if self._uses_keyset():
+            key_sql = self._key_sql(self.key_columns[0])
+            if self._last_key is not None:
+                where += (" AND " if where else " WHERE ") + f"{key_sql} > ?"
+                params.append(self._last_key)
+            sql = f"SELECT {select_list} FROM {quote_identifier(self.table or '')}{where}"
+            return sql + f" ORDER BY {key_sql} ASC LIMIT ?", params
         sql = f"SELECT {select_list} FROM {quote_identifier(self.table or '')}{where}"
         if self.sort_column is not None and self.sort_column < len(self.columns):
             direction = "DESC" if self.sort_order == Qt.SortOrder.DescendingOrder else "ASC"
@@ -120,11 +140,15 @@ class TableModel(QAbstractTableModel):
     def _fetch(self, count: int) -> int:
         """Append up to ``count`` more rows to the cache; returns how many were read."""
         sql, params = self._select_sql()
-        rows = self.db.query(sql, [*params, count, len(self._rows)])
+        use_keyset = self._uses_keyset()
+        query_params = [*params, count] if use_keyset else [*params, count, len(self._rows)]
+        rows = self.db.query(sql, query_params)
         n_keys = len(self.key_columns)
         for row in rows:
             self._keys.append(tuple(row[:n_keys]))
             self._rows.append(list(row[n_keys:]))
+        if use_keyset and rows:
+            self._last_key = rows[-1][0]
         return len(rows)
 
     def canFetchMore(self, parent: Index = QModelIndex()) -> bool:  # noqa: N802

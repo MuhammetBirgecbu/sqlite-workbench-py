@@ -86,20 +86,62 @@ def table_to_records(db: Database, table: str) -> list[dict[str, Any]]:
     return [{c: _json_value(v) for c, v in zip(columns, row)} for row in rows]
 
 
+def _write_json_table(
+    handle: TextIO,
+    db: Database,
+    table: str,
+    indent: int | None = 2,
+    depth: int = 0,
+) -> int:
+    """Stream one table as a JSON array directly to ``handle``."""
+    columns, rows = iter_rows(db, table)
+    pad = " " * (indent * depth) if indent is not None else ""
+    item_pad = " " * (indent * (depth + 1)) if indent is not None else ""
+    nl = "\n" if indent is not None else ""
+    sep = f",{nl}" if indent is not None else ", "
+
+    count = 0
+    handle.write("[")
+    for row in rows:
+        record = {c: _json_value(v) for c, v in zip(columns, row)}
+        encoded = json.dumps(record, ensure_ascii=False, indent=indent)
+        if indent is not None:
+            encoded = encoded.replace("\n", f"\n{item_pad}")
+            handle.write(f"{sep if count else nl}{item_pad}{encoded}")
+        else:
+            handle.write(f"{sep if count else ''}{encoded}")
+        count += 1
+    if count and indent is not None:
+        handle.write(f"{nl}{pad}")
+    handle.write("]")
+    return count
+
+
 def export_json(db: Database, tables: list[str], path: str | Path, indent: int | None = 2) -> int:
-    """Export tables to JSON.
+    """Stream tables to JSON.
 
     One table is written as a list of row objects; several tables as an object
     ``{"table": [rows...]}``. Returns the total number of rows written.
     """
-    if len(tables) == 1:
-        data: Any = table_to_records(db, tables[0])
-        total = len(data)
-    else:
-        data = {name: table_to_records(db, name) for name in tables}
-        total = sum(len(rows) for rows in data.values())
+    total = 0
     with open(path, "w", encoding="utf-8") as handle:
-        json.dump(data, handle, ensure_ascii=False, indent=indent)
+        if len(tables) == 1:
+            total = _write_json_table(handle, db, tables[0], indent=indent, depth=0)
+        else:
+            nl = "\n" if indent is not None else ""
+            item_pad = " " * indent if indent is not None else ""
+            sep = f",{nl}" if indent is not None else ", "
+            handle.write("{")
+            for idx, name in enumerate(tables):
+                if idx:
+                    handle.write(sep)
+                elif nl:
+                    handle.write(nl)
+                handle.write(f"{item_pad}{json.dumps(name, ensure_ascii=False)}: ")
+                total += _write_json_table(handle, db, name, indent=indent, depth=1)
+            if tables and nl:
+                handle.write(nl)
+            handle.write("}")
     return total
 
 
