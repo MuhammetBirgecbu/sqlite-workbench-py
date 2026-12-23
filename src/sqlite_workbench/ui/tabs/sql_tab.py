@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QModelIndex, Qt, Signal
-from PySide6.QtGui import QAction, QIcon, QKeySequence
+from PySide6.QtGui import QAction, QFontMetrics, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -365,7 +365,7 @@ class SqlTab(QWidget):
         self.result_view.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         if last_rows is not None:
             self.result_model.set_result(last_rows.columns, last_rows.rows)
-            self.result_view.resizeColumnsToContents()
+            self._resize_result_columns()
         else:
             self.result_model.set_result([], [])
         self.messages.appendPlainText(ui_text("\nTotal: {} statement(s), {:.0f} ms").format(attempted, total_ms))
@@ -373,6 +373,38 @@ class SqlTab(QWidget):
             self.ctx.refresh_schema()
         elif data_changed:
             self.ctx.data_changed.emit()
+
+    def _resize_result_columns(self, sample_rows: int = 200, min_width: int = 60, max_width: int = 360) -> None:
+        """Size result columns from headers and the first ``sample_rows`` rows.
+
+        Avoids Qt's full ``resizeColumnsToContents()`` scan across up to 10,000 rows,
+        which stalls the UI thread on wide or large query results.
+        """
+        model = self.result_model
+        cols = model.columnCount()
+        if cols == 0:
+            return
+        rows = min(model.rowCount(), sample_rows)
+        metrics = QFontMetrics(self.result_view.font())
+        header_metrics = QFontMetrics(self.result_view.horizontalHeader().font())
+        padding = 24
+        for col in range(cols):
+            header = str(model.headerData(col, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole) or "")
+            width = header_metrics.horizontalAdvance(header) + padding
+            if width < max_width:
+                for row in range(rows):
+                    value = model.data(model.index(row, col), Qt.ItemDataRole.DisplayRole)
+                    if value is None:
+                        continue
+                    text = str(value)
+                    if "\n" in text:
+                        text = max(text.splitlines(), key=len, default="")
+                    cell_w = metrics.horizontalAdvance(text) + padding
+                    if cell_w > width:
+                        width = cell_w
+                        if width >= max_width:
+                            break
+            self.result_view.setColumnWidth(col, max(min_width, min(width, max_width)))
 
     def _log_result(self, result: StatementResult) -> None:
         sql = " ".join(result.statement.text.split())
