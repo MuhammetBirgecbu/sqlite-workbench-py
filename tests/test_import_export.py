@@ -84,6 +84,25 @@ def test_json_export(file_db: Database, tmp_path: Path) -> None:
     assert isinstance(both["books"][0]["cover"], str)  # BLOB as base64
 
 
+def test_json_export_compact_and_empty(db: Database, tmp_path: Path) -> None:
+    db.execute("CREATE TABLE empty_tbl (id INTEGER PRIMARY KEY, label TEXT)")
+    empty_path = tmp_path / "empty.json"
+    assert export_json(db, ["empty_tbl"], empty_path, indent=2) == 0
+    assert empty_path.read_text(encoding="utf-8") == "[]"
+
+    compact_path = tmp_path / "compact.json"
+    assert export_json(db, ["people"], compact_path, indent=None) == 3
+    text = compact_path.read_text(encoding="utf-8")
+    assert "\n" not in text
+    assert [row["id"] for row in json.loads(text)] == [1, 2, 3]
+
+    multi_compact = tmp_path / "multi_compact.json"
+    assert export_json(db, ["empty_tbl", "people"], multi_compact, indent=None) == 3
+    multi_data = json.loads(multi_compact.read_text(encoding="utf-8"))
+    assert multi_data["empty_tbl"] == []
+    assert len(multi_data["people"]) == 3
+
+
 def test_sql_dump_round_trip(file_db: Database, tmp_path: Path) -> None:
     dump = tmp_path / "dump.sql"
     export_sql(file_db, dump)

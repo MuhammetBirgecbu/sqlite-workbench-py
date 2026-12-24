@@ -109,7 +109,7 @@ class ImportCsvDialog(QDialog):
         except (LookupError, OSError, ValueError) as exc:
             self.preview.setRowCount(0)
             self.preview.setColumnCount(1)
-            self.preview.setHorizontalHeaderLabels([f"Cannot read file: {exc}"])
+            self.preview.setHorizontalHeaderLabels([ui_text("Cannot read file: {}").format(exc)])
             return
         self.preview.setColumnCount(len(header))
         self.preview.setHorizontalHeaderLabels(header)
@@ -122,18 +122,18 @@ class ImportCsvDialog(QDialog):
     def accept(self) -> None:  # noqa: D102 - Qt override
         table = self.table_edit.text().strip()
         if not table:
-            QMessageBox.warning(self, "Import CSV", "Please enter a table name.")
+            QMessageBox.warning(self, ui_text("Import CSV"), "Please enter a table name.")
             return
         existing = {name.lower() for name in self.ctx.table_and_view_names()}
         if table.lower() in existing:
             answer = QMessageBox.question(
-                self, "Import CSV",
+                self, ui_text("Import CSV"),
                 ui_text("Append to existing table {}?").format(table))
             if answer != QMessageBox.StandardButton.Yes:
                 return
         try:
             self.imported_rows = import_csv(self.ctx.db, self.path, table, self.options())
         except (DatabaseError, LookupError, OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Import CSV", f"Import failed:\n{exc}")
+            QMessageBox.warning(self, ui_text("Import CSV"), ui_text("Import failed:\n{}").format(exc))
             return
         super().accept()

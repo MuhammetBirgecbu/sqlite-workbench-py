@@ -1,4 +1,4 @@
-# SQLite Workbench sunum provası
+# SQLite Workbench 0.3.2 sunum provası
 
 **Hedef süre 10 dakika.** Bu dağılım sunum içindir. Herkes kendi kod katkısını ayrıca ve gerçeğe uygun biçimde anlatmalı.
 
@@ -44,7 +44,18 @@ Sonuçları aktar düğmesindeki CSV ve JSON seçeneklerini gösterin.
 
 Test raporunu ve geri yükleme örneğini açıklayın. Sonuç panelinin 10.000 satır sınırını belirtin. Soruları alın.
 
+## 0.3.2 için kısa prova
+
+- Mirza, tabloda aşağı kaydırdıkça yeni kayıtların yüklendiğini anlatır. Örnekte yalnızca 14 kitap var. Bin satırlık sınırı geçen otomatik testte bir kaydın numarası değişince bütün kayıtların tam bir kez göründüğünü kontrol ediyoruz.
+- İlknur, grafik için `Kitapci.swproj` dosyasını açıp ilk sorguyu F5 ile çalıştırır. Bu proje salt okunur. Kayıt ekleme demosunda `prova.db` kullanılır.
+- Egehan, sorguya bir boşluk ekler ve sekmeyi kapatmayı dener. İptal ile sorgunun korunduğunu gösterir. SQL dosyasını kaydetmek sorgu metnini saklar. Veritabanını kaydetmek ise bekleyen veri değişikliklerini kalıcı yapar.
+
 ## Olası sorular
+
+**Excel dosyasını açabiliyor musunuz?** İlgili sayfayı CSV UTF-8 olarak kaydedip Dosya → İçe aktar → CSV dosyasından tablo yolunu kullanıyoruz. Önizlemede ayırıcıyı kontrol ediyoruz. Excel formülleri ve biçimleri taşınmıyor.
+
+**NULL sıfır mı?** NULL bir değerin eksik olduğunu gösterir. Sıfır ise sayısal bir değerdir. Örneğin ortalama hesaplarken SQL, NULL değerleri hesaba katmaz.
+
 
 1. **Neden SQLite?** Bir dosyada çalışan ilişkisel veritabanı sunduğu ve Python ile ek bir sunucu kurmadan kullanılabildiği için.
 2. **Neden PySide6?** Model ve görünüm ayrımı, kenar panelleri ve sürüklenebilir diyagram için hazır Qt bileşenleri sağlıyor.

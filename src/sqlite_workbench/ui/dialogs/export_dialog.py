@@ -121,12 +121,12 @@ class ExportDialog(QDialog):
     def accept(self) -> None:  # noqa: D102 - Qt override
         tables = self.selected_tables()
         if not tables:
-            QMessageBox.warning(self, self.windowTitle(), "Please select at least one table.")
+            QMessageBox.warning(self, self.windowTitle(), ui_text("Please select at least one table."))
             return
         try:
             message = self._export(tables)
         except (DatabaseError, OSError, UnicodeError) as exc:
-            QMessageBox.warning(self, self.windowTitle(), f"Export failed:\n{exc}")
+            QMessageBox.warning(self, self.windowTitle(), ui_text("Export failed:\n{}").format(exc))
             return
         if message:
             QMessageBox.information(self, self.windowTitle(), message)
@@ -146,20 +146,20 @@ class ExportDialog(QDialog):
                 if not path:
                     return ""
                 rows = export_csv(db, tables[0], path, self._csv_options())
-                return f"Export completed: {rows} rows written."
-            folder = QFileDialog.getExistingDirectory(self, "Choose a folder for the CSV files",
+                return ui_text("Export completed: {} rows written.").format(rows)
+            folder = QFileDialog.getExistingDirectory(self, ui_text("Choose a folder for the CSV files"),
                                                       self.ctx.settings.default_directory)
             if not folder:
                 return ""
             total = sum(export_csv(db, t, Path(folder) / f"{t}.csv", self._csv_options()) for t in tables)
-            return f"Export completed: {len(tables)} files, {total} rows."
+            return ui_text("Export completed: {} files, {} rows.").format(len(tables), total)
         if self.fmt == FORMAT_JSON:
             name = tables[0] if len(tables) == 1 else (Path(str(db.path)).stem if db.path else "export")
             path = self._ask_file(f"{name}.json", "JSON files (*.json);;All files (*)")
             if not path:
                 return ""
             rows = export_json(db, tables, path, indent=2 if self.pretty_check.isChecked() else None)
-            return f"Export completed: {rows} rows written."
+            return ui_text("Export completed: {} rows written.").format(rows)
         name = Path(str(db.path)).stem if db.path else "dump"
         path = self._ask_file(f"{name}.sql", "SQL files (*.sql);;All files (*)")
         if not path:
@@ -168,4 +168,4 @@ class ExportDialog(QDialog):
         all_tables = len(tables) == self.table_list.count()
         export_sql(db, path, None if all_tables else tables, include_schema=content in (0, 1),
                    include_data=content in (0, 2), keep_old_schema=self.keep_schema_check.isChecked())
-        return "Export completed."
+        return ui_text("Export completed.")

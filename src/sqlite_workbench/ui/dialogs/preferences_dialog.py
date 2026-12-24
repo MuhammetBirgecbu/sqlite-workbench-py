@@ -70,7 +70,7 @@ class PreferencesDialog(QDialog):
         layout.addWidget(buttons)
 
     def _choose_directory(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Default location", self.dir_edit.text())
+        folder = QFileDialog.getExistingDirectory(self, ui_text("Default location"), self.dir_edit.text())
         if folder:
             self.dir_edit.setText(folder)
 

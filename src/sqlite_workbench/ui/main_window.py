@@ -503,7 +503,7 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------- projects
     def ask_open_project(self) -> None:
         """Choose and open a project file."""
-        path, _ = QFileDialog.getOpenFileName(self, "Choose a project file to open",
+        path, _ = QFileDialog.getOpenFileName(self, ui_text("Choose a project file to open"),
                                               self.settings.default_directory, PROJECT_FILTER)
         if path:
             self.open_project(path)
@@ -518,6 +518,8 @@ class MainWindow(QMainWindow):
         if Path(project.database).suffix.lower() == PROJECT_SUFFIX:
             self._error(ui_text("Open Project"), ui_text("Choose a database file"))
             return False
+        if not self.sql_tab.confirm_sql():
+            return False
         if not self.open_database(project.database, project.read_only):
             return False
         self.project_path = path
@@ -525,7 +527,7 @@ class MainWindow(QMainWindow):
         self.sql_tab.editor_tabs.setCurrentIndex(min(project.current_tab, self.sql_tab.editor_tabs.count() - 1))
         if project.browse_table:
             self.browse_tab.select_table(project.browse_table)
-        if project.sql_tabs:
+        if any((tab.get("text") or "").strip() for tab in project.sql_tabs):
             self.tabs.setCurrentIndex(TAB_SQL)
             self.show_plot()
         self.settings.add_recent_file(path)
@@ -540,7 +542,7 @@ class MainWindow(QMainWindow):
         path = self.project_path
         if not path:
             suggestion = str(Path(db.path).with_suffix(PROJECT_SUFFIX))
-            path, _ = QFileDialog.getSaveFileName(self, "Save project", suggestion, PROJECT_FILTER)
+            path, _ = QFileDialog.getSaveFileName(self, ui_text("Save project"), suggestion, PROJECT_FILTER)
             if not path:
                 return
         project = Project(str(db.path), db.read_only, self.browse_tab.current_table(),
@@ -586,7 +588,7 @@ class MainWindow(QMainWindow):
         message = ui_text("Delete {} ({})?").format(name, ui_text(obj_type.title()))
         if obj_type == "table":
             message += "\n" + ui_text("All data associated with the table will be lost.")
-        if QMessageBox.question(self, "Delete", message) != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, ui_text("Delete"), message) != QMessageBox.StandardButton.Yes:
             return
         try:
             drop_object(self.ctx.db, obj_type, name)
@@ -607,12 +609,11 @@ class MainWindow(QMainWindow):
             count = import_sql_file(self.ctx.db, path)
         except (DatabaseError, OSError, UnicodeError) as exc:
             QApplication.restoreOverrideCursor()
-            self._error("Import SQL", exc)
+            self._error(ui_text("Import SQL"), exc)
             return
         QApplication.restoreOverrideCursor()
         self._schema_or_data_changed()
-        QMessageBox.information(self, "Import SQL", f"Import completed: {count} statements executed.\n"
-                                "Use Write Changes to save them.")
+        QMessageBox.information(self, ui_text("Import SQL"), ui_text("{} statements imported. Save the changes to keep them.").format(count))
 
     def import_csv(self, path: str | None = None) -> None:
         """Import a CSV file into a table."""
@@ -625,7 +626,7 @@ class MainWindow(QMainWindow):
         if dialog.exec():
             self._schema_or_data_changed()
             self.browse_table(dialog.table_edit.text().strip())
-            self.statusBar().showMessage(f"Imported {dialog.imported_rows} rows.", 5000)
+            self.statusBar().showMessage(ui_text("{} rows imported.").format(dialog.imported_rows), 5000)
 
     def export(self, fmt: str, table: str | None = None) -> None:
         """Show the export dialog for CSV, JSON or SQL."""
@@ -636,7 +637,7 @@ class MainWindow(QMainWindow):
         if not self.ctx.db.has_unsaved_changes:
             return True
         answer = QMessageBox.question(
-            self, title, "This requires writing all pending changes first. Write them now?")
+            self, title, ui_text("This requires writing all pending changes first. Write them now?"))
         if answer != QMessageBox.StandardButton.Yes:
             return False
         try:
@@ -648,15 +649,15 @@ class MainWindow(QMainWindow):
 
     def compact_database(self) -> None:
         """Run VACUUM (Tools > Compact Database)."""
-        if not self._commit_first("Compact Database"):
+        if not self._commit_first(ui_text("Compact Database")):
             return
         try:
             before, after = tools.compact_database(self.ctx.db)
         except DatabaseError as exc:
-            self._error("Compact Database", exc)
+            self._error(ui_text("Compact Database"), exc)
             return
-        QMessageBox.information(self, "Compact Database",
-                                f"Database compacted.\nSize before: {before:,} bytes\nSize after: {after:,} bytes")
+        QMessageBox.information(self, ui_text("Compact Database"),
+                                ui_text("Database compacted. {} → {} bytes").format(before, after))
 
     def run_check(self, kind: str) -> None:
         """Run an integrity or foreign key check and show the result."""
@@ -672,21 +673,21 @@ class MainWindow(QMainWindow):
         except DatabaseError as exc:
             self._error(ui_text("Check"), exc)
             return
-        title = {"integrity": "Integrity Check", "quick": "Quick Integrity Check"}.get(kind, "Foreign-Key Check")
+        title = {"integrity": ui_text("Integrity Check"), "quick": ui_text("Quick Integrity Check")}.get(kind, ui_text("Foreign-Key Check"))
         text = "\n".join(lines[:200])
         if lines == ["ok"]:
-            QMessageBox.information(self, title, "No problems found (result: ok).")
+            QMessageBox.information(self, title, ui_text("No problems found (result: ok)."))
         else:
-            QMessageBox.warning(self, title, f"{len(lines)} problem(s) found:\n\n{text}")
+            QMessageBox.warning(self, title, ui_text("{} problems found").format(len(lines)) + "\n\n" + text)
 
     def optimize(self) -> None:
         """Run PRAGMA optimize."""
         try:
             tools.optimize(self.ctx.db)
         except DatabaseError as exc:
-            self._error("Optimize", exc)
+            self._error(ui_text("Optimize"), exc)
             return
-        self.statusBar().showMessage("Optimize finished.", 4000)
+        self.statusBar().showMessage(ui_text("Optimize finished."), 4000)
 
     def go_to_row(self) -> None:
         """Ask for a row number in the Browse Data tab."""
@@ -698,6 +699,12 @@ class MainWindow(QMainWindow):
         # Bind static controls once, before a database or SQL file can supply text.
         # Do not translate column names, editor contents, paths or user tab titles.
         self._labels = []
+        for action in self.actions.values():
+            if action.statusTip():
+                self._labels.extend((action, prop, action.statusTip()) for prop in ("toolTip", "statusTip"))
+        for widget in self.findChildren(QToolButton) + self.findChildren(QPushButton):
+            if widget.toolTip() in i18n.TR:
+                self._labels.append((widget, "toolTip", widget.toolTip()))
         for cls, prop in ((QAction, "text"), (QMenu, "title"), (QPushButton, "text"),
                           (QLabel, "text"), (QDockWidget, "windowTitle")):
             for widget in self.findChildren(cls):
@@ -735,8 +742,8 @@ class MainWindow(QMainWindow):
                             (self.sql_log_dock.source_combo, ("User", "Application"))):
             for i, key in enumerate(keys[:combo.count()]):
                 combo.setItemText(i, ui_text(key))
-        if self.edit_cell_dock.info_label.text() in ("No cell selected", i18n.TR["No cell selected"]):
-            self.edit_cell_dock.info_label.setText(ui_text("No cell selected"))
+        self.edit_cell_dock._update_info()
+        self.plot_dock.draw()
         if not self.plot_dock._column_names():
             self.plot_dock.hint.setText(ui_text("Run a query or open a table to plot data."))
         self.language_combo.blockSignals(True)
@@ -771,11 +778,9 @@ class MainWindow(QMainWindow):
     def show_about(self) -> None:
         """Show the About box."""
         QMessageBox.about(
-            self, f"About {APP_NAME}",
-            f"<h3>{APP_NAME} {__version__}</h3>"
-            "<p>A desktop database browser for SQLite, written in Python with PySide6.</p>"
-            "<p>University team project for the Python Programming course.</p>"
-            "<p>Released under the MIT License.</p>")
+            self, ui_text("About {}").format(APP_NAME),
+            f"<h3>{APP_NAME} {__version__}</h3>" + ui_text(
+                "SQLite desktop browser built with Python and PySide6. Python Programming team project. MIT License."))
 
     # ---------------------------------------------------------- events
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
@@ -802,7 +807,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         """Ask about unsaved changes and remember the window layout."""
-        if not self.maybe_save():
+        if not self.sql_tab.confirm_sql() or not self.maybe_save():
             event.ignore()
             return
         self.settings.save_window_state(self.saveGeometry(), self.saveState())

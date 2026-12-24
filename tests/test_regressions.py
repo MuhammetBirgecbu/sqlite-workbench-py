@@ -55,7 +55,9 @@ def test_restore_after_sql(db, end):
 
 @pytest.mark.parametrize("raw", [False, True])
 def test_recheck_before_commit(file_db, raw):
-    alter_table(file_db, "authors", load_table_def(file_db, "authors"))
+    table = load_table_def(file_db, "authors")
+    table.columns.append(ColumnDef("notes", "TEXT"))
+    alter_table(file_db, "authors", table)
     file_db.execute("INSERT INTO books(title,author_id) VALUES('test',9999)")
     with pytest.raises(DatabaseError):
         file_db.execute("COMMIT") if raw else file_db.commit()
@@ -490,3 +492,189 @@ def test_saved_language_on_startup(tmp_path, code, expected, header):
     w.ctx.db.close()
     w.deleteLater()
     app.processEvents()
+
+
+def test_unchanged_schema_keeps_fk(file_db):
+    alter_table(file_db, "authors", load_table_def(file_db, "authors"))
+    assert not file_db.connection.in_transaction
+    assert file_db.query_value("PRAGMA foreign_keys") == 1
+    with pytest.raises(DatabaseError):
+        file_db.execute("INSERT INTO books(title,author_id) VALUES('bad',9999)")
+
+
+def test_grid_editor_round_trip(win):
+    from sqlite_workbench.ui.tabs.browse_tab import CellDelegate
+    db = win.ctx.db
+    db.execute("CREATE TABLE precise(a REAL,b INTEGER,c TEXT)")
+    db.execute("INSERT INTO precise VALUES(3.14159265359,5000000000,NULL)")
+    db.commit()
+    model = TableModel(db)
+    model.set_table("precise")
+    delegate = CellDelegate(win)
+    for col, text in enumerate(["3.14159265359", "5000000000", ""]):
+        index = model.index(0, col)
+        editor = delegate.createEditor(win, None, index)
+        delegate.setEditorData(editor, index)
+        assert editor.text() == text
+        delegate.setModelData(editor, model, index)
+    assert not db.connection.in_transaction
+    for col, text in enumerate(["0.123456789", "9223372036854775807"]):
+        index = model.index(0, col)
+        delegate.setEditorData(editor, index)
+        editor.selectAll()
+        editor.insert(text)
+        delegate.setModelData(editor, model, index)
+    assert db.query("SELECT * FROM precise") == [(0.123456789, 2**63-1, None)]
+
+
+def test_keyset_after_moving_last_key(db):
+    db.execute("CREATE TABLE nums(id INTEGER PRIMARY KEY)")
+    db.executemany("INSERT INTO nums VALUES(?)", [(i*2,) for i in range(1, 1011)])
+    model = TableModel(db)
+    model.set_table("nums")
+    assert model.set_value(999, 0, 2030)
+    model.fetchMore()
+    assert [model.raw_value(i, 0) for i in range(1010)] == [
+        r[0] for r in db.query("SELECT id FROM nums ORDER BY id")]
+
+
+def test_recount_after_write_from_another_connection(file_db):
+    import sqlite3
+    model = TableModel(file_db)
+    model.set_table("books")
+    before = model.total_rows
+    con = sqlite3.connect(file_db.path)
+    try:
+        con.execute("INSERT INTO books(title,author_id) VALUES('test',1)")
+        con.commit()
+    finally:
+        con.close()
+    model.sort(0)
+    assert model.total_rows == before + 1
+
+
+def test_excel_csv(db, tmp_path):
+    from sqlite_workbench.core.importers import sniff_separator
+    path = tmp_path / "Excel.csv"
+    path.write_text('Ad;Şehir\n"İlknur; A.";İzmir\n', encoding="utf-8-sig")
+    assert sniff_separator(path) == ";"
+    import_csv(db, path, "adres", CsvOptions(separator=";"))
+    assert db.query("SELECT Ad, Şehir FROM adres") == [("İlknur; A.", "İzmir")]
+
+
+def test_atomic_json_failure(db, tmp_path):
+    from sqlite_workbench.core.exporters import export_json
+    path = tmp_path / "old.json"
+    path.write_text("[]")
+    with pytest.raises(DatabaseError):
+        export_json(db, ["people", "missing_table"], path)
+    assert path.read_text() == "[]"
+
+
+def test_hex_round_trip():
+    from sqlite_workbench.ui.docks.edit_cell_dock import hex_dump, parse_hex
+    data = bytes(range(256)) + b"ab"
+    assert parse_hex(hex_dump(data)) == data
+    assert parse_hex("ff 00") == b"\xff\x00"
+    with pytest.raises(ValueError):
+        parse_hex("ffZZ00")
+
+
+def test_protect_unsaved_sql(win, monkeypatch, tmp_path):
+    from pathlib import Path
+    from PySide6.QtGui import QCloseEvent
+    t = win.sql_tab
+    editor = t.current_editor()
+    editor.insertPlainText("SELECT 'İzmir'")
+    buttons = QMessageBox.StandardButton
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: buttons.Cancel)
+    t.close_tab(t.editor_tabs.currentIndex())
+    event = QCloseEvent()
+    win.closeEvent(event)
+    assert not event.isAccepted()
+    assert not win.open_project(str(Path(__file__).resolve().parents[1]/"examples/Kitapci.swproj"))
+    assert t.current_editor() is editor
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: buttons.Save)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: ("", ""))
+    assert not t.confirm_sql()
+    path = tmp_path/"query.sql"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(path), ""))
+    assert t.confirm_sql()
+    assert path.read_text(encoding="utf-8") == "SELECT 'İzmir'"
+    assert not editor.document().isModified()
+
+
+def test_result_exports(win, tmp_path, monkeypatch):
+    import json
+    t = win.sql_tab
+    t.result_model.set_result(["a", "b"], [(None, b"\xff\x00")])
+    path = tmp_path/"out.csv"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(path), ""))
+    t.export_results()
+    assert path.read_text(encoding="utf-8-sig").splitlines() == ["a,b", ",ff00"]
+    path = tmp_path/"out.json"
+    t.export_results()
+    assert json.loads(path.read_text()) == [{"a": None, "b": "/wA="}]
+
+
+def test_bookstore_plot_and_diagram(win, tmp_path):
+    from PySide6.QtGui import QImage
+    from PySide6.QtPdf import QPdfDocument
+    from sqlite_workbench.ui.dialogs.diagram import Diagram
+    win.show()
+    t = win.sql_tab
+    win.tabs.setCurrentWidget(t)
+    win.show_plot()
+    t.current_editor().setPlainText("SELECT month AS Ay, revenue AS Gelir FROM sales_by_month ORDER BY month")
+    t.execute_all()
+    QApplication.processEvents()
+    plot = win.plot_dock
+    plot.draw()
+    ax = plot.figure.axes[0]
+    assert ax.lines or ax.patches
+    path = tmp_path/"plot.png"
+    plot.figure.savefig(path)
+    assert not QImage(str(path)).isNull()
+    diagram = Diagram(win.ctx)
+    diagram.export(tmp_path/"er.png")
+    assert not QImage(str(tmp_path/"er.png")).isNull()
+    diagram.export(tmp_path/"er.pdf")
+    pdf = QPdfDocument()
+    pdf.load(str(tmp_path/"er.pdf"))
+    assert pdf.pageCount() == 1
+    assert not pdf.render(0, pdf.pagePointSize(0).toSize()).isNull()
+    pdf.close()
+    diagram.deleteLater()
+    win.hide()
+
+
+def test_translated_cell_and_result(win):
+    t = win.sql_tab
+    win.tabs.setCurrentWidget(t)
+    t.current_editor().setPlainText("SELECT x'00ff' AS veri")
+    for language, word, unit in [("tr", "Toplam", "bayt"), ("en", "Total", "bytes")]:
+        win.change_language(language)
+        t.execute_all()
+        assert word in t.messages.toPlainText()
+        win.edit_cell_dock.show_cell(t.result_model, t.result_model.index(0, 0))
+        assert unit in win.edit_cell_dock.info_label.text()
+
+
+def test_keyset_with_named_rowid(db):
+    db.execute('CREATE TABLE names("_rowid_" TEXT PRIMARY KEY) WITHOUT ROWID')
+    db.executemany("INSERT INTO names VALUES(?)", [(str(i),) for i in range(1003)])
+    model = TableModel(db)
+    model.set_table("names")
+    assert not model._uses_keyset()
+    assert model.key_columns == ["_rowid_"]
+    model.fetchMore()
+    assert len({model.raw_value(i, 0) for i in range(model.rowCount())}) == 1003
+
+
+def test_accept_unchanged_books_dialog(win):
+    from sqlite_workbench.ui.dialogs.table_dialog import TableDialog
+    dialog = TableDialog(win.ctx, "books", win)
+    dialog.accept()
+    assert dialog.result() == 1
+    assert not win.ctx.db.connection.in_transaction
+    assert win.ctx.db.query_value("PRAGMA foreign_keys") == 1

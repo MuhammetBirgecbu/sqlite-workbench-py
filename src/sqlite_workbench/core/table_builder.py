@@ -451,7 +451,10 @@ def alter_table(db: Database, old_name: str, new_table: TableDef) -> list[str]:
     Columns are matched through :attr:`ColumnDef.original_name`; new columns get
     their default value and removed columns are dropped. If a dependent object cannot be restored, the change is rolled back.
     """
-    build_create_table(new_table)  # raises ValueError before anything is touched
+    target = build_create_table(new_table)
+    if (new_table.name == old_name and all(c.original_name == c.name for c in new_table.columns)
+            and target == build_create_table(load_table_def(db, old_name))):
+        return []
     q = quote_identifier
     old_columns = {c.name.lower() for c in table_columns(db, old_name)}
     pairs = [(c.name, c.original_name) for c in new_table.columns
