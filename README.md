@@ -1,6 +1,8 @@
+<img src="docs/screenshots/logo.png" width="96" alt="SQLite Workbench">
+
 # SQLite Workbench
 
-**[Windows için indir · 0.3.1 ZIP](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases/download/v0.3.1/SQLiteWorkbench-0.3.1-Windows.zip)** · [Windows sürümleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases) · [Tema](#tema)
+**[Windows için indir · 0.3.3 ZIP](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases/download/v0.3.3/SQLiteWorkbench-0.3.3-Windows.zip)** · [Windows sürümleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases) · [Tema](#tema)
 
 [![Windows ve Linux testleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml) · [MIT lisansı](LICENSE) · [Örnek sorgular](examples/sunum.sql)
 
@@ -14,7 +16,7 @@ SQLite Workbench, SQLite dosyalarını açmak, tablo tasarlamak ve kayıtları d
 
 ### Windows paketi
 
-1. Sürümler sayfasında `SQLiteWorkbench-0.3.1-Windows.zip` dosyasını seçin veya size verilen 0.3.1 ZIP paketini kullanın. GitHub’daki **Code → Download ZIP** seçeneği yalnızca kaynak kodunu indirir.
+1. Sürümler sayfasında `SQLiteWorkbench-0.3.3-Windows.zip` dosyasını seçin veya size verilen 0.3.3 ZIP paketini kullanın. GitHub’daki **Code → Download ZIP** seçeneği yalnızca kaynak kodunu indirir.
 2. ZIP dosyasına sağ tıklayıp **Tümünü ayıkla** seçeneğini kullanın. Python kurmanız gerekmez.
 3. Çıkan `SQLiteWorkbench` klasöründe `SQLiteWorkbench.exe` dosyasına çift tıklayın. `_internal` klasörünü EXE ile birlikte tutun.
 4. **Proje aç** ile `Kitapci.swproj` dosyasını seçin. İlk sekmede **F5** ile aylık gelir grafiğini oluşturun. Bu proje örneği salt okunur açar.
@@ -82,6 +84,25 @@ FROM satis GROUP BY Ay ORDER BY Ay;
 | ![Kitaplar](docs/screenshots/browse.png) | ![Yazar seçimi](docs/screenshots/record.png) |
 
 ![Kitapçı veritabanının ilişki diyagramı](docs/screenshots/diagram.png)
+
+## Excel’den tablo aktarma
+
+1. Excel’de aktarmak istediğiniz sayfayı **Farklı Kaydet → CSV UTF-8** ile kaydedin. Her sayfayı ayrı dosyaya çıkarın. Uygulama doğrudan `.xlsx` açmaz. CSV yalnızca hücre değerlerini taşır.
+2. Yazılabilir bir veritabanı açın. **Dosya → İçe aktar → CSV dosyasından tablo** yolunu izleyin.
+3. Önizlemede her alan ayrı bir sütunda görünmeli. Her şey tek sütundaysa ayırıcıyı noktalı virgül veya virgül olarak değiştirin. İlk satır sütun adlarını içeriyorsa başlık seçeneğini işaretleyin.
+4. Yeni bir tablo adı girin. Aktardıktan sonra satırları ve ondalık sayıların türünü kontrol edin. **Kaydet** ile onaylayın veya **Geri al** ile bekleyen değişiklikleri iptal edin.
+
+## 0.3.3 sürümündeki değişiklikler
+
+Windows uygulaması, pencere ve başlangıç ekranı artık aynı logoyu kullanıyor. Açılışta ek bir animasyon yok. Uzun SQL sorgularında yaklaşık yarım saniye sonra açılan penceredeki **Durdur** düğmesiyle sorguyu kesebilirsiniz.
+
+## 0.3.2 sürümündeki değişiklikler
+
+- Hücreyi açıp kapatmak NULL değerini ve sayı hassasiyetini korur. Tam sayılar SQLite’ın işaretli 64 bit aralığında düzenlenebilir.
+- Düzenlediğiniz SQL sekmesini kapatırken, proje değiştirirken veya uygulamadan çıkarken sorguyu dosyaya kaydedebilirsiniz. Veritabanını kaydetmek ayrı bir işlemdir.
+- Değişmeyen tablo tasarımını onaylamak işlem başlatmaz. Yabancı anahtar denetimi açık kalır.
+- Mirza German’ın [performans katkısı](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/pull/1) büyük tabloları parçalar halinde okumayı ve JSON dosyasına satır satır yazmayı iyileştirdi. Anahtar değiştiğinde sayfalama yenilenir.
+- SQL sonuçlarında BLOB değerleri CSV’ye onaltılık metin, JSON’a Base64 olarak yazılır. NULL, JSON’da `null`, CSV’de boş alan olur. CSV’de boş metin ile NULL ayrımı kaybolabilir.
 
 ## Kullanım sınırları ve veri güvenliği
 

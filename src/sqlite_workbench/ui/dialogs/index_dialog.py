@@ -120,6 +120,6 @@ class IndexDialog(QDialog):
         try:
             create_index(self.ctx.db, self.index_def())
         except (DatabaseError, ValueError) as exc:
-            QMessageBox.warning(self, "Create Index", f"Creating the index failed:\n{exc}")
+            QMessageBox.warning(self, ui_text("Create Index"), ui_text("Creating the index failed:\n{}").format(exc))
             return
         super().accept()

@@ -138,8 +138,7 @@ class PragmasTab(QWidget):
         if needs_commit and self.ctx.db.has_unsaved_changes:
             answer = QMessageBox.question(
                 self, ui_text("Edit Pragmas"),
-                "Setting " + ", ".join(needs_commit) + " requires writing all pending changes "
-                "to the database first. Do you want to write them now?")
+                ui_text("Write pending changes before setting {}?").format(", ".join(needs_commit)))
             if answer != QMessageBox.StandardButton.Yes:
                 return
             try:
@@ -156,8 +155,8 @@ class PragmasTab(QWidget):
         if errors:
             QMessageBox.warning(self, ui_text("Edit Pragmas"), "\n".join(errors))
         if not errors and {"auto_vacuum", "page_size"} & changed.keys():
-            if QMessageBox.question(self, "Apply storage settings",
-                    "These settings may require rebuilding the database. Run VACUUM now?") == QMessageBox.StandardButton.Yes:
+            if QMessageBox.question(self, ui_text("Apply storage settings"),
+                    ui_text("These settings may require rebuilding the database. Run VACUUM now?")) == QMessageBox.StandardButton.Yes:
                 try:
                     self.ctx.db.execute("VACUUM")
                 except DatabaseError as exc:

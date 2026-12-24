@@ -5,6 +5,7 @@ from __future__ import annotations
 from sqlite_workbench.utils.i18n import label as ui_text
 
 import csv
+from sqlite_workbench.core.exporters import atomic_text, _csv_value, _json_value
 import json
 import time
 from pathlib import Path
@@ -189,11 +190,8 @@ class SqlTab(QWidget):
     def close_tab(self, index: int) -> None:
         """Close a tab, asking first when it has unsaved text."""
         editor: SqlEditor = self.editor_tabs.widget(index)  # type: ignore[assignment]
-        if editor.document().isModified() and editor.toPlainText().strip():
-            answer = QMessageBox.question(
-                self, "Close tab", "This SQL tab has unsaved changes. Close it anyway?")
-            if answer != QMessageBox.StandardButton.Yes:
-                return
+        if not self.confirm_sql([editor]):
+            return
         self.editor_tabs.removeTab(index)
         editor.deleteLater()
         if self.editor_tabs.count() == 0:
@@ -231,7 +229,24 @@ class SqlTab(QWidget):
                 self.editor_tabs.setTabText(self.editor_tabs.currentIndex(), Path(path).name)
             editor.document().setModified(False)
 
-    def save_file(self, save_as: bool = False) -> None:
+    def confirm_sql(self, editors=None) -> bool:
+        for editor in self.editors() if editors is None else editors:
+            if not editor.document().isModified():
+                continue
+            self.editor_tabs.setCurrentWidget(editor)
+            title = self.editor_tabs.tabText(self.editor_tabs.currentIndex()).rstrip("*")
+            buttons = QMessageBox.StandardButton
+            answer = QMessageBox.question(
+                self, ui_text("Unsaved SQL"), ui_text("Save edits to {}?").format(title),
+                buttons.Save | buttons.Discard | buttons.Cancel, buttons.Cancel)
+            if answer == buttons.Save:
+                if not self.save_file():
+                    return False
+            elif answer != buttons.Discard:
+                return False
+        return True
+
+    def save_file(self, save_as: bool = False) -> bool:
         """Save the current tab to its file (or ask for a new file name)."""
         editor = self.current_editor()
         path = editor.property("file_path")
@@ -239,13 +254,19 @@ class SqlTab(QWidget):
             path, _ = QFileDialog.getSaveFileName(self, ui_text("Save SQL file"), self.ctx.settings.default_directory,
                                                   "SQL files (*.sql);;All files (*)")
             if not path:
-                return
+                return False
             if not Path(path).suffix:
                 path += ".sql"
-        Path(path).write_text(editor.toPlainText(), encoding="utf-8")
+        try:
+            with atomic_text(path) as handle:
+                handle.write(editor.toPlainText())
+        except OSError as exc:
+            QMessageBox.warning(self, ui_text("Save SQL file"), str(exc))
+            return False
         editor.setProperty("file_path", path)
         self.editor_tabs.setTabText(self.editor_tabs.currentIndex(), Path(path).name)
         editor.document().setModified(False)
+        return True
 
     # -------------------------------------------------------- execution
     def copy_results(self) -> None:
@@ -255,7 +276,7 @@ class SqlTab(QWidget):
         columns = sorted({c for _, c in cells})
         lines = ["\t".join(self.result_model.columns[c] for c in columns)]
         for r in sorted({r for r, _ in cells}):
-            lines.append("\t".join(str(self.result_model.raw_value(r, c)) if (r, c) in cells else ""
+            lines.append("\t".join(str(_csv_value(self.result_model.raw_value(r, c))) if (r, c) in cells else ""
                                    for c in columns))
         QApplication.clipboard().setText("\n".join(lines))
 
@@ -264,7 +285,7 @@ class SqlTab(QWidget):
         if not model.columns:
             QMessageBox.information(self, ui_text("Export"), ui_text("Run a query first."))
             return
-        path, fmt = QFileDialog.getSaveFileName(self, "Export visible result set", "results.csv",
+        path, fmt = QFileDialog.getSaveFileName(self, ui_text("Export visible result set"), "results.csv",
                                                  "CSV (*.csv);;JSON (*.json)")
         if not path:
             return
@@ -273,14 +294,15 @@ class SqlTab(QWidget):
         try:
             if path.lower().endswith(".json") or (not Path(path).suffix and fmt.startswith("JSON")):
                 if len(set(cols)) != len(cols):
-                    raise ValueError("Use unique column aliases before exporting JSON.")
-                Path(path).write_text(json.dumps([dict(zip(cols, r)) for r in rows], ensure_ascii=False,
-                                                 indent=2, default=lambda b: b.hex()), encoding="utf-8")
+                    raise ValueError(ui_text("Use unique column aliases before exporting JSON."))
+                with atomic_text(path) as handle:
+                    json.dump([dict(zip(cols, r)) for r in rows], handle, ensure_ascii=False,
+                              indent=2, default=_json_value)
             else:
-                with open(path, "w", encoding="utf-8-sig", newline="") as handle:
+                with atomic_text(path, "utf-8-sig", newline="") as handle:
                     writer = csv.writer(handle)
                     writer.writerow(cols)
-                    writer.writerows(rows)
+                    writer.writerows([_csv_value(v) for v in row] for row in rows)
         except (ValueError, OSError) as exc:
             QMessageBox.warning(self, ui_text("Export"), str(exc))
 
@@ -310,7 +332,7 @@ class SqlTab(QWidget):
 
     def _run(self, editor: SqlEditor, statements: list[Statement]) -> None:
         if not self.ctx.db.is_open:
-            QMessageBox.information(self, ui_text("Execute SQL"), "Open or create a database first.")
+            QMessageBox.information(self, ui_text("Execute SQL"), ui_text("Open or create a database first."))
             return
         if not statements:
             self.messages.setPlainText(ui_text("Nothing to execute."))
@@ -377,7 +399,7 @@ class SqlTab(QWidget):
     def _resize_result_columns(self, sample_rows: int = 200, min_width: int = 60, max_width: int = 360) -> None:
         """Size result columns from headers and the first ``sample_rows`` rows.
 
-        Avoids Qt's full ``resizeColumnsToContents()`` scan across up to 10,000 rows,
+        Limits measurement to fewer rows than the default Qt sampling limit,
         which stalls the UI thread on wide or large query results.
         """
         model = self.result_model
@@ -387,7 +409,7 @@ class SqlTab(QWidget):
         rows = min(model.rowCount(), sample_rows)
         metrics = QFontMetrics(self.result_view.font())
         header_metrics = QFontMetrics(self.result_view.horizontalHeader().font())
-        padding = 24
+        padding = 32
         for col in range(cols):
             header = str(model.headerData(col, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole) or "")
             width = header_metrics.horizontalAdvance(header) + padding
@@ -411,6 +433,12 @@ class SqlTab(QWidget):
         if len(sql) > 200:
             sql = sql[:200] + "…"
         message = result.message()
+        if result.error:
+            message = ui_text("Error: {}").format(result.error)
+        elif result.rows_affected >= 0:
+            message = ui_text("{} rows affected in {:.0f} ms").format(result.rows_affected, result.elapsed_ms)
+        elif not result.returns_rows:
+            message = ui_text("Completed in {:.0f} ms").format(result.elapsed_ms)
         if result.returns_rows and result.ok:
             message = ui_text("{} rows in {:.0f} ms").format(len(result.rows), result.elapsed_ms)
             if result.truncated:

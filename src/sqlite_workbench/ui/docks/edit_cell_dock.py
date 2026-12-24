@@ -44,12 +44,12 @@ def hex_dump(data: bytes, width: int = 16) -> str:
 
 def parse_hex(text: str) -> bytes:
     """Read bytes back from hex text; accepts plain hex or the hex dump format."""
-    digits = []
+    import re
+    chunks = []
     for line in text.splitlines():
-        parts = line.split("  ")
-        hex_area = parts[1] if len(parts) >= 3 and len(parts[0]) == 8 else line
-        digits.append("".join(ch for ch in hex_area if ch in "0123456789abcdefABCDEF"))
-    return bytes.fromhex("".join(digits))
+        match = re.fullmatch(r"[0-9a-fA-F]{8}  ((?:[0-9a-fA-F]{2} )*[0-9a-fA-F]{2})  .*", line)
+        chunks.append(match.group(1) if match else line)
+    return bytes.fromhex(" ".join(chunks))
 
 
 def looks_like_image(data: bytes) -> bool:
@@ -196,13 +196,13 @@ class EditCellDock(QDockWidget):
             self.info_label.setText("NULL")
         elif isinstance(value, bytes):
             kind = ui_text("Image") if looks_like_image(value) else ui_text("Binary")
-            self.info_label.setText(f"{kind}, {len(value)} bytes")
+            self.info_label.setText(ui_text("{}, {} bytes").format(kind, len(value)))
         elif isinstance(value, (int, float)):
             self.info_label.setText(f"{type(value).__name__.capitalize()}")
         else:
             self.info_label.setText(ui_text("Text") + f" · {len(value)}")
         if self._dirty:
-            self.info_label.setText(self.info_label.text() + "  (edited, press Apply)")
+            self.info_label.setText(self.info_label.text() + ui_text("  (edited, press Apply)"))
 
     def _mark_dirty(self) -> None:
         self._dirty = True
@@ -245,7 +245,7 @@ class EditCellDock(QDockWidget):
         """Load a file's bytes into the cell (e.g. a picture into a BLOB column)."""
         if not self.editable:
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Choose a file to import")
+        path, _ = QFileDialog.getOpenFileName(self, ui_text("Choose a file to import"))
         if path:
             data = Path(path).read_bytes()
             try:
@@ -268,7 +268,7 @@ class EditCellDock(QDockWidget):
             ext = next((e for sig, e in suffix.items() if value.startswith(sig)), ".bin")
         else:
             ext = ".json" if self.mode_combo.currentIndex() == MODE_JSON else ".txt"
-        path, _ = QFileDialog.getSaveFileName(self, "Export cell content", f"cell{ext}")
+        path, _ = QFileDialog.getSaveFileName(self, ui_text("Export cell content"), f"cell{ext}")
         if not path:
             return
         if isinstance(value, bytes):

@@ -193,6 +193,7 @@ class PlotDock(QDockWidget):
             self.canvas.draw_idle()
             return
         if not self.isVisible():
+            self.hint.setText(ui_text("Draw"))
             return
         x_index = self.x_combo.currentIndex() - 1
         names = self._column_names()
@@ -267,7 +268,7 @@ class PlotDock(QDockWidget):
 
     def save_image(self) -> None:
         """Save the chart as PNG, SVG or PDF."""
-        path, _ = QFileDialog.getSaveFileName(self, "Save plot", "plot.png",
+        path, _ = QFileDialog.getSaveFileName(self, ui_text("Save plot"), "plot.png",
                                               "PNG image (*.png);;SVG image (*.svg);;PDF file (*.pdf)")
         if path:
             self.figure.savefig(path, dpi=150)

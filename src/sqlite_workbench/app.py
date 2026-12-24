@@ -12,6 +12,9 @@ from sqlite_workbench import APP_NAME, ORG_NAME, __version__
 def main(argv: list[str] | None = None) -> int:
     """Start the GUI. An optional database path may be passed on the command line."""
     argv = list(sys.argv if argv is None else argv)
+    if sys.platform == "win32":
+        from ctypes import windll
+        windll.shell32.SetCurrentProcessExplicitAppUserModelID("SQLiteWorkbench.Desktop")
     app = QApplication(argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(ORG_NAME)

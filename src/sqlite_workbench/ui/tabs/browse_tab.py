@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QStyle,
-    QTableView,
+    QTableView, QStyledItemDelegate,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -27,6 +27,35 @@ from sqlite_workbench.models.table_model import TableModel
 from sqlite_workbench.ui.dialogs.record_dialog import RecordDialog
 from sqlite_workbench.ui.context import AppContext
 from sqlite_workbench.ui.filter_header import FilterHeader
+
+
+class CellDelegate(QStyledItemDelegate):
+    """Avoid Qt spin-box precision/range limits and preserve untouched NULLs."""
+
+    def createEditor(self, parent, option, index):
+        return QLineEdit(parent)
+
+    def setEditorData(self, editor, index):
+        raw = index.data(Qt.ItemDataRole.UserRole)
+        editor.setText("" if raw is None else str(raw))
+        editor.setModified(False)
+
+    def setModelData(self, editor, model, index):
+        if not editor.isModified():
+            return
+        value = editor.text()
+        raw = index.data(Qt.ItemDataRole.UserRole)
+        if isinstance(raw, int):
+            try:
+                value = int(value)
+            except ValueError:
+                pass
+        elif isinstance(raw, float):
+            try:
+                value = float(value)
+            except ValueError:
+                pass
+        model.setData(index, value)
 
 
 class BrowseTab(QWidget):
@@ -94,6 +123,7 @@ class BrowseTab(QWidget):
         top.addWidget(self.delete_button)
 
         self.view = QTableView()
+        self.view.setItemDelegate(CellDelegate(self.view))
         self.header = FilterHeader(self.view)
         self.view.setHorizontalHeader(self.header)
         self.view.setModel(self.model)
@@ -285,7 +315,7 @@ class BrowseTab(QWidget):
         if not rows:
             return
         if len(rows) > 1:
-            answer = QMessageBox.question(self, "Delete records", ui_text("Delete {} records?").format(len(rows)))
+            answer = QMessageBox.question(self, ui_text("Delete records"), ui_text("Delete {} records?").format(len(rows)))
             if answer != QMessageBox.StandardButton.Yes:
                 return
         self.model.delete_rows(rows)

@@ -53,12 +53,15 @@ class TableModel(QAbstractTableModel):
         self._rows: list[list[Any]] = []
         self._keys: list[tuple[Any, ...]] = []
         self._last_key: Any = None
+        self._revision = None
+        self._rowid_table = False
         self._total = 0
 
     # ----------------------------------------------------------- loading
     def set_table(self, table: str | None) -> None:
         """Show ``table`` (None clears the model). Filters and sorting are reset."""
         self.table = table
+        self._rowid_table = False
         self.filters = {}
         self.sort_column = None
         self.columns = []
@@ -68,6 +71,7 @@ class TableModel(QAbstractTableModel):
             self.columns = [c for c in table_columns(self.db, table)]
             is_table = object_type(self.db, table) == "table"
             if is_table and has_rowid(self.db, table):
+                self._rowid_table = True
                 occupied = {c.name.lower() for c in self.columns}
                 self.key_columns = [k for k in ("_rowid_", "rowid", "oid") if k not in occupied][:1]
             elif is_table:
@@ -83,11 +87,14 @@ class TableModel(QAbstractTableModel):
         if self.table:
             try:
                 where, params = self._where()
-                if recount:
+                # data_version sees commits from other connections; total_changes sees ours.
+                revision = (self.db.query_value("PRAGMA data_version"), self.db.connection.total_changes)
+                if recount or revision != self._revision:
                     self._total = int(self.db.query_value(
                         f"SELECT count(*) FROM {quote_identifier(self.table)}{where}", params) or 0)
                 else:
                     self._total = previous_total
+                self._revision = revision
                 self._fetch(self.CHUNK_SIZE)
             except DatabaseError as exc:
                 self._total = 0
@@ -110,7 +117,7 @@ class TableModel(QAbstractTableModel):
     def _uses_keyset(self) -> bool:
         """True when paging can use ``rowid > last_key`` instead of ``OFFSET``."""
         return (
-            self.sort_column is None
+            self._rowid_table and self.sort_column is None
             and len(self.key_columns) == 1
             and self.key_columns[0] in ("_rowid_", "rowid", "oid")
         )
@@ -252,6 +259,7 @@ class TableModel(QAbstractTableModel):
                 updated = cursor.fetchall()
                 if len(updated) != 1:
                     raise DatabaseError("The selected row no longer has a unique identity.")
+                key_changed = tuple(updated[0]) != tuple(self._keys[row])
                 self._keys[row] = updated[0]
                 where, params = self._key_where(row)
                 cols = ", ".join(quote_identifier(c.name) for c in self.columns)
@@ -262,6 +270,11 @@ class TableModel(QAbstractTableModel):
             self.error.emit(str(exc))
             self.reload()
             return False
+        if key_changed and self._uses_keyset():
+            # Moving an already displayed row past the cursor would duplicate it.
+            self.reload()
+            self.modified.emit()
+            return True
         self._rows[row] = list(fresh[0])
         self.dataChanged.emit(self.index(row, 0), self.index(row, len(self.columns) - 1))
         self.modified.emit()

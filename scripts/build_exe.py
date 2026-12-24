@@ -64,6 +64,7 @@ def main() -> int:
         "--onedir",
         "--noupx",
         "--windowed",
+        "--icon", str(resources / "workbench.ico"),
         "--noconfirm",
         "--clean",
         "--paths", str(SRC),

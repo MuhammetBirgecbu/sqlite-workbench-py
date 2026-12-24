@@ -147,8 +147,13 @@ def primary_key_columns(db: Database, table: str) -> list[str]:
 
 def has_rowid(db: Database, table: str) -> bool:
     """False for ``WITHOUT ROWID`` tables and for views."""
+    # A user column can hide any of SQLite's three internal aliases.
+    occupied = {c.name.lower() for c in table_columns(db, table)}
+    alias = next((name for name in ("_rowid_", "rowid", "oid") if name not in occupied), None)
+    if alias is None:
+        return False
     try:
-        db.execute(f"SELECT _rowid_ FROM {quote_identifier(table)} LIMIT 0")
+        db.execute(f"SELECT {alias} FROM {quote_identifier(table)} LIMIT 0")
     except DatabaseError:
         return False
     return object_type(db, table) == "table"

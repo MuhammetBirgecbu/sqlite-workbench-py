@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sqlite-workbench-py"
-version = "0.3.1"
+version = "0.3.3"
 description = "A desktop database browser for SQLite, written in Python with PySide6."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -45,7 +45,7 @@ Issues = "https://github.com/MuhammetBirgecbu/sqlite-workbench-py/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-sqlite_workbench = ["resources/*.qss"]
+sqlite_workbench = ["resources/*.qss", "resources/*.ico"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

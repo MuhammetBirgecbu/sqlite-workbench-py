@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from tempfile import NamedTemporaryFile
 import base64
 import csv
 import json
@@ -42,6 +44,22 @@ def iter_rows(db: Database, table: str, batch_size: int = 1000) -> tuple[list[st
     return columns, generate()
 
 
+@contextmanager
+def atomic_text(path, encoding="utf-8", newline=None):
+    """Replace the destination only after every row was written successfully."""
+    target = Path(path)
+    with NamedTemporaryFile(mode="w", dir=target.parent, encoding=encoding,
+                            newline=newline, delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            yield handle
+            handle.close()
+            temp.replace(target)
+        finally:
+            handle.close()
+            temp.unlink(missing_ok=True)
+
+
 def _csv_value(value: Any) -> Any:
     if value is None:
         return ""
@@ -69,7 +87,7 @@ def export_csv(db: Database, table: str, path: str | Path, options: CsvExportOpt
     """Export a table or view to a CSV file and return the number of rows written."""
     options = options or CsvExportOptions()
     columns, rows = iter_rows(db, table)
-    with open(path, "w", encoding=options.encoding, newline="") as handle:
+    with atomic_text(path, options.encoding, newline="") as handle:
         return write_csv(handle, columns, rows, options)
 
 
@@ -124,7 +142,7 @@ def export_json(db: Database, tables: list[str], path: str | Path, indent: int |
     ``{"table": [rows...]}``. Returns the total number of rows written.
     """
     total = 0
-    with open(path, "w", encoding="utf-8") as handle:
+    with atomic_text(path) as handle:
         if len(tables) == 1:
             total = _write_json_table(handle, db, tables[0], indent=indent, depth=0)
         else:
