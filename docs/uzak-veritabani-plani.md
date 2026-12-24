@@ -148,11 +148,15 @@ REMOTE_CAPS   = Capabilities(False, False, False, False, False, False, False, ..
 
 ```
 core/drivers/
-├── __init__.py        # DRIVERS kayıt tablosu: {"postgresql": PostgresDriver, "mysql": MySqlDriver, "mariadb": MySqlDriver}
+├── __init__.py        # DRIVERS kayıt tablosu + get_driver(kind) ile lazy import
 ├── base.py            # Driver soyut sınıfı, ConnectParams, DriverError
 ├── postgres.py
 └── mysql.py
 ```
+
+> [!TIP]
+> **Lazy import kuralı (lokal SQLite açılış hızını korumak için):**
+> `psycopg`, `pymysql` (ve dolaylı olarak `cryptography`) modülleri dosya üst seviyesinde **import edilmez**; yalnızca `get_driver(kind)` veya `connect()` çağrıldığında yüklenir. Aynı şekilde `connection_dialog.py` da mevcut `Diagram` diyaloğunda olduğu gibi sadece *"Veritabanına bağlan"* açıldığında import edilir. Böylece lokal SQLite kullanımında açılış süresi ve RAM tüketimi etkilenmez.
 
 ### 4.1 `base.py`
 ```python
@@ -285,7 +289,7 @@ class ConnectionProfile:
 ```
 
 - Profiller **şifresiz** olarak `QSettings` içinde JSON listesi şeklinde saklanır (`connections/profiles`).
-- Şifre: `keyring.set_password("SQLiteWorkbench", profile.id, password)`.
+- Şifre: `keyring.set_password("SQLiteWorkbench", profile.id, password)`. (`keyring` yalnızca şifre okuma/kaydetme/silme sırasında lazy import edilir.)
 - `keyring` backend'i yoksa (ör. bazı Linux ortamları) → **şifre asla düz metin yazılmaz**, her bağlantıda sorulur ve kullanıcıya bilgi verilir.
 - Profil silinince `keyring.delete_password(...)` da çağrılır.
 - SQL Günlüğü ve hata mesajlarında şifre/DSN **asla loglanmaz** (`ConnectParams.__repr__` şifreyi maskeler).
@@ -420,6 +424,9 @@ markers = ["remote: gerçek PostgreSQL/MySQL sunucusu gerektirir"]
 - `test_packaging.py`'ye: build argümanlarında bu girdilerin bulunduğunu doğrulayan test.
 - Yeni EXE'de manuel kontrol: PG ve MySQL'e bağlanma, şifre kaydetme/okuma (Credential Manager).
 
+> [!IMPORTANT]
+> **PyInstaller paketleme testi atlanmamalı:** `psycopg`, `pymysql`, `cryptography` ve `keyring` lazy import edildiği için PyInstaller'ın statik analizi bu modülleri kaçırabilir ve eksik paket/DLL hatası uygulama açılırken değil, **kullanıcı ilk kez bağlanmaya çalıştığında** ortaya çıkar. Yeni bir sürücü eklendiğinde `--hidden-import` / `--collect-binaries` listesi güncellenmeli ve `test_packaging.py` + EXE smoke testi mutlaka çalıştırılmalıdır.
+
 ---
 
 ## 10. Test Stratejisi
@@ -498,6 +505,7 @@ flowchart LR
 | Üretim DB'sinde yanlışlıkla yazma | Yüksek | Profillerde **varsayılan salt okunur**, profil rengi, durum çubuğunda belirgin uyarı |
 | Büyük tablolarda `count(*)` yavaşlığı | Orta | Filtresizken tahmini satır sayısı |
 | Şifrenin log / hata mesajına sızması | Yüksek | `ConnectParams.__repr__` maskeleme, SQL log'a bağlantı bilgisi yazılmaması, test ile doğrulama |
+| Uzak sürücülerin uygulama açılışını yavaşlatması | Düşük | `psycopg`, `pymysql`, `cryptography` ve `keyring` için lazy import; `connection_dialog` sadece açılırken yüklenir |
 
 ---
 

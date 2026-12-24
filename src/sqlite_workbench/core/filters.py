@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlite_workbench.core.sqlutils import quote_identifier
+from sqlite_workbench.core.dialects import SQLITE_DIALECT, Dialect
 
 _OPERATORS = ("<>", "!=", ">=", "<=", "=", ">", "<")
 
@@ -33,12 +33,15 @@ def _number_or_text(value: str) -> Any:
             return value
 
 
-def filter_condition(column: str, text: str) -> tuple[str, list[Any]] | None:
+def filter_condition(
+    column: str, text: str, dialect: Dialect = SQLITE_DIALECT
+) -> tuple[str, list[Any]] | None:
     """Build ``(sql, params)`` for one column filter, or None for an empty filter."""
     text = text.strip()
     if not text:
         return None
-    col = quote_identifier(column)
+    col = dialect.quote_identifier(column)
+    p = dialect.placeholder
     upper = text.upper()
     if upper == "NULL":
         return f"{col} IS NULL", []
@@ -50,21 +53,26 @@ def filter_condition(column: str, text: str) -> tuple[str, list[Any]] | None:
         if text.startswith(op) and len(text) > len(op):
             value = text[len(op):].strip()
             sql_op = "<>" if op == "!=" else op
-            return f"{col} {sql_op} ?", [_number_or_text(value)]
+            return f"{col} {sql_op} {p}", [_number_or_text(value)]
     if "~" in text:
         low, _, high = text.partition("~")
         if low.strip() and high.strip():
-            return f"{col} BETWEEN ? AND ?", [_number_or_text(low.strip()), _number_or_text(high.strip())]
-    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"{col} LIKE ? ESCAPE '\\'", [f"%{escaped}%"]
+            return f"{col} BETWEEN {p} AND {p}", [
+                _number_or_text(low.strip()),
+                _number_or_text(high.strip()),
+            ]
+    escaped = dialect.escape_like(text)
+    return dialect.like_expr(col), [f"%{escaped}%"]
 
 
-def build_where(filters: dict[str, str]) -> tuple[str, list[Any]]:
+def build_where(
+    filters: dict[str, str], dialect: Dialect = SQLITE_DIALECT
+) -> tuple[str, list[Any]]:
     """Combine all column filters with AND. Returns ``("", [])`` when nothing is filtered."""
     parts: list[str] = []
     params: list[Any] = []
     for column, text in filters.items():
-        condition = filter_condition(column, text)
+        condition = filter_condition(column, text, dialect=dialect)
         if condition:
             parts.append(condition[0])
             params.extend(condition[1])

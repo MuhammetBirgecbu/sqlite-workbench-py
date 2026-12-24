@@ -14,6 +14,7 @@ from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, Qt, Signal
 
+from sqlite_workbench.core.connection import DatabaseLike
 from sqlite_workbench.core.database import Database, DatabaseError
 from sqlite_workbench.core.filters import build_where
 from sqlite_workbench.core.schema import (
@@ -23,7 +24,6 @@ from sqlite_workbench.core.schema import (
     primary_key_columns,
     table_columns,
 )
-from sqlite_workbench.core.sqlutils import quote_identifier
 from sqlite_workbench.models.formatting import cell_data
 
 Index = QModelIndex | QPersistentModelIndex
@@ -39,7 +39,7 @@ class TableModel(QAbstractTableModel):
     error = Signal(str)
     """Emitted with a message when a database operation failed."""
 
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: DatabaseLike) -> None:
         super().__init__()
         self.db = db
         self.table: str | None = None
@@ -54,6 +54,9 @@ class TableModel(QAbstractTableModel):
         self._keys: list[tuple[Any, ...]] = []
         self._total = 0
 
+    def _quote(self, name: str) -> str:
+        return self.db.dialect.quote_identifier(name)
+
     # ----------------------------------------------------------- loading
     def set_table(self, table: str | None) -> None:
         """Show ``table`` (None clears the model). Filters and sorting are reset."""
@@ -64,14 +67,22 @@ class TableModel(QAbstractTableModel):
         self.key_columns = []
         self.editable = False
         if table:
-            self.columns = [c for c in table_columns(self.db, table)]
-            is_table = object_type(self.db, table) == "table"
-            if is_table and has_rowid(self.db, table):
-                occupied = {c.name.lower() for c in self.columns}
-                self.key_columns = [k for k in ("_rowid_", "rowid", "oid") if k not in occupied][:1]
-            elif is_table:
-                self.key_columns = primary_key_columns(self.db, table)
-            self.editable = bool(self.key_columns) and not self.db.read_only
+            if isinstance(self.db, Database):
+                self.columns = [c for c in table_columns(self.db, table)]
+                is_table = object_type(self.db, table) == "table"
+                if is_table and has_rowid(self.db, table):
+                    occupied = {c.name.lower() for c in self.columns}
+                    self.key_columns = [k for k in ("_rowid_", "rowid", "oid") if k not in occupied][:1]
+                elif is_table:
+                    self.key_columns = primary_key_columns(self.db, table)
+            else:
+                obj = self.db.load_schema().find(table)
+                self.columns = list(obj.columns) if obj else []
+            self.editable = (
+                bool(self.key_columns)
+                and not self.db.read_only
+                and self.db.capabilities.edit_rows
+            )
         self.reload()
 
     def reload(self) -> None:
@@ -82,7 +93,7 @@ class TableModel(QAbstractTableModel):
             try:
                 where, params = self._where()
                 self._total = int(self.db.query_value(
-                    f"SELECT count(*) FROM {quote_identifier(self.table)}{where}", params) or 0)
+                    f"SELECT count(*) FROM {self._quote(self.table)}{where}", params) or 0)
                 self._fetch(self.CHUNK_SIZE)
             except DatabaseError as exc:
                 self._total = 0
@@ -90,9 +101,13 @@ class TableModel(QAbstractTableModel):
         self.endResetModel()
 
     def _where(self) -> tuple[str, list[Any]]:
-        where, params = build_where({c: t for c, t in self.filters.items() if t.strip()})
+        dialect = self.db.dialect
+        where, params = build_where(
+            {c: t for c, t in self.filters.items() if t.strip()},
+            dialect=dialect,
+        )
         if self.search and self.columns:
-            clauses = [f"instr(lower(CAST({quote_identifier(c.name)} AS TEXT)), lower(?)) > 0"
+            clauses = [dialect.contains_expr(dialect.quote_identifier(c.name))
                        for c in self.columns]
             where += (" AND " if where else " WHERE ") + "(" + " OR ".join(clauses) + ")"
             params.extend([self.search] * len(clauses))
@@ -103,15 +118,17 @@ class TableModel(QAbstractTableModel):
         self.reload()
 
     def _select_sql(self) -> tuple[str, list[Any]]:
-        keys = ", ".join(quote_identifier(k) if k != "_rowid_" else "_rowid_" for k in self.key_columns)
-        cols = ", ".join(quote_identifier(c.name) for c in self.columns)
+        dialect = self.db.dialect
+        q = dialect.quote_identifier
+        keys = ", ".join(q(k) if k != "_rowid_" else "_rowid_" for k in self.key_columns)
+        cols = ", ".join(q(c.name) for c in self.columns)
         select_list = f"{keys}, {cols}" if keys else cols
         where, params = self._where()
-        sql = f"SELECT {select_list} FROM {quote_identifier(self.table or '')}{where}"
+        sql = f"SELECT {select_list} FROM {q(self.table or '')}{where}"
         if self.sort_column is not None and self.sort_column < len(self.columns):
             direction = "DESC" if self.sort_order == Qt.SortOrder.DescendingOrder else "ASC"
-            sql += f" ORDER BY {quote_identifier(self.columns[self.sort_column].name)} {direction}"
-        return sql + " LIMIT ? OFFSET ?", params
+            sql += f" ORDER BY {q(self.columns[self.sort_column].name)} {direction}"
+        return f"{sql} {dialect.limit_offset()}", params
 
     def _fetch(self, count: int) -> int:
         """Append up to ``count`` more rows to the cache; returns how many were read."""
@@ -205,7 +222,8 @@ class TableModel(QAbstractTableModel):
         return self._rows[row][column]
 
     def _key_where(self, row: int) -> tuple[str, list[Any]]:
-        parts = [f"{k if k == '_rowid_' else quote_identifier(k)} = ?" for k in self.key_columns]
+        p = self.db.dialect.placeholder
+        parts = [f"{k if k == '_rowid_' else self._quote(k)} = {p}" for k in self.key_columns]
         return " AND ".join(parts), list(self._keys[row])
 
     def set_value(self, row: int, column: int, value: Any) -> bool:
@@ -213,20 +231,21 @@ class TableModel(QAbstractTableModel):
         if not self.editable:
             return False
         name = self.columns[column].name
-        table = quote_identifier(self.table or "")
+        table = self._quote(self.table or "")
+        p = self.db.dialect.placeholder
         where, params = self._key_where(row)
         try:
-            keys = ", ".join(quote_identifier(k) for k in self.key_columns)
-            with self.db.savepoint("edit_cell"):
+            keys = ", ".join(self._quote(k) for k in self.key_columns)
+            with self.db.savepoint("edit_cell"):  # type: ignore[attr-defined]
                 cursor = self.db.execute(
-                    f"UPDATE {table} SET {quote_identifier(name)} = ? WHERE {where} RETURNING {keys}",
+                    f"UPDATE {table} SET {self._quote(name)} = {p} WHERE {where} RETURNING {keys}",
                     [value, *params])
                 updated = cursor.fetchall()
                 if len(updated) != 1:
                     raise DatabaseError("The selected row no longer has a unique identity.")
                 self._keys[row] = updated[0]
                 where, params = self._key_where(row)
-                cols = ", ".join(quote_identifier(c.name) for c in self.columns)
+                cols = ", ".join(self._quote(c.name) for c in self.columns)
                 fresh = self.db.query(f"SELECT {cols} FROM {table} WHERE {where}", params)
                 if len(fresh) != 1:
                     raise DatabaseError("The edited row could not be found again.")
@@ -243,12 +262,12 @@ class TableModel(QAbstractTableModel):
         """Insert provided fields and let SQLite apply defaults to all omitted ones."""
         if not self.editable:
             raise DatabaseError("The selected table is read-only.")
-        table = quote_identifier(self.table or "")
-        names = ", ".join(quote_identifier(n) for n in values)
-        placeholders = ", ".join("?" for _ in values)
+        table = self._quote(self.table or "")
+        names = ", ".join(self._quote(n) for n in values)
+        placeholders = ", ".join(self.db.dialect.placeholder for _ in values)
         body = f"({names}) VALUES ({placeholders})" if values else "DEFAULT VALUES"
-        keys = ", ".join(quote_identifier(k) for k in self.key_columns)
-        with self.db.savepoint("new_record"):
+        keys = ", ".join(self._quote(k) for k in self.key_columns)
+        with self.db.savepoint("new_record"):  # type: ignore[attr-defined]
             rows = self.db.query(f"INSERT INTO {table} {body} RETURNING {keys}", list(values.values()))
             if len(rows) != 1:
                 raise DatabaseError("No row inserted.")
@@ -268,9 +287,9 @@ class TableModel(QAbstractTableModel):
         """Delete the given rows from the table."""
         if not self.editable or not rows:
             return False
-        table = quote_identifier(self.table or "")
+        table = self._quote(self.table or "")
         try:
-            with self.db.savepoint("delete_rows"):
+            with self.db.savepoint("delete_rows"):  # type: ignore[attr-defined]
                 for row in sorted(set(rows)):
                     where, params = self._key_where(row)
                     self.db.execute(f"DELETE FROM {table} WHERE {where}", params)
@@ -286,7 +305,6 @@ class TableModel(QAbstractTableModel):
         if not self.editable or self.key_columns != ["_rowid_"]:
             self.error.emit("Duplicating rows is only supported for tables with a rowid.")
             return None
-        table = quote_identifier(self.table or "")
         # Leave out an INTEGER PRIMARY KEY so that SQLite assigns a new id.
         integer_pk = [c.name for c in self.columns if c.pk and c.type.upper() == "INTEGER"]
         copy = [c.name for c in self.columns if c.name not in integer_pk and not c.hidden]
@@ -301,12 +319,12 @@ class TableModel(QAbstractTableModel):
         """Fetch paired values in one query, including one overflow row."""
         if not self.table:
             return []
-        fields = ", ".join(quote_identifier(self.columns[i].name) for i in indices)
+        fields = ", ".join(self._quote(self.columns[i].name) for i in indices)
         where, params = self._where()
-        sql = f"SELECT {fields} FROM {quote_identifier(self.table)}{where}"
+        sql = f"SELECT {fields} FROM {self._quote(self.table)}{where}"
         if self.sort_column is not None:
             direction = "DESC" if self.sort_order == Qt.SortOrder.DescendingOrder else "ASC"
-            sql += f" ORDER BY {quote_identifier(self.columns[self.sort_column].name)} {direction}"
+            sql += f" ORDER BY {self._quote(self.columns[self.sort_column].name)} {direction}"
         return self.db.query(sql + " LIMIT 10001", params)
 
     def column_values(self, column: int) -> list[Any]:
@@ -314,10 +332,10 @@ class TableModel(QAbstractTableModel):
         if not self.table:
             return []
         where, params = self._where()
-        sql = f"SELECT {quote_identifier(self.columns[column].name)} FROM {quote_identifier(self.table)}{where}"
+        sql = f"SELECT {self._quote(self.columns[column].name)} FROM {self._quote(self.table)}{where}"
         if self.sort_column is not None:
             direction = "DESC" if self.sort_order == Qt.SortOrder.DescendingOrder else "ASC"
-            sql += f" ORDER BY {quote_identifier(self.columns[self.sort_column].name)} {direction}"
+            sql += f" ORDER BY {self._quote(self.columns[self.sort_column].name)} {direction}"
         return [row[0] for row in self.db.query(sql, params)]
 
     def set_filter(self, column: int, text: str) -> None:
