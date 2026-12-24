@@ -34,13 +34,14 @@ class ForeignKey:
 
 @dataclass
 class SchemaObject:
-    """A row of ``sqlite_master``: a table, view, index or trigger."""
+    """A row of ``sqlite_master`` (or a remote catalog): a table, view, index or trigger."""
 
     type: str
     name: str
     tbl_name: str
     sql: str | None
     columns: list[Column] = field(default_factory=list)
+    foreign_keys: list[ForeignKey] = field(default_factory=list)
 
 
 @dataclass
@@ -78,6 +79,8 @@ def load_schema(db: Database, include_system: bool = False) -> Schema:
         obj = SchemaObject(obj_type, name, tbl_name, sql)
         if obj_type in ("table", "view"):
             obj.columns = table_columns(db, name)
+            if obj_type == "table":
+                obj.foreign_keys = foreign_keys(db, name)
             (schema.tables if obj_type == "table" else schema.views).append(obj)
         elif obj_type == "index":
             obj.columns = index_columns(db, name)

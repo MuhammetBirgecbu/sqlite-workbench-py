@@ -6,7 +6,7 @@ from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, Qt
 
-from sqlite_workbench.models.formatting import cell_data
+from sqlite_workbench.models.formatting import as_bytes, cell_data, format_scalar_text, is_numeric_value
 
 Index = QModelIndex | QPersistentModelIndex
 
@@ -66,11 +66,14 @@ class ResultModel(QAbstractTableModel):
             value = row[column]
             if value is None:
                 return (0, 0)
-            if isinstance(value, (int, float)):
+            if isinstance(value, bool):
+                return (1, int(value))
+            if is_numeric_value(value):
                 return (1, value)
-            if isinstance(value, str):
-                return (2, value)
-            return (3, bytes(value))
+            raw = as_bytes(value)
+            if raw is not None:
+                return (3, raw)
+            return (2, value if isinstance(value, str) else format_scalar_text(value))
 
         self.layoutAboutToBeChanged.emit()
         self._rows.sort(key=key, reverse=order == Qt.SortOrder.DescendingOrder)

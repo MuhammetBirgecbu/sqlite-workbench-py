@@ -131,9 +131,14 @@ class EditCellDock(QDockWidget):
     def show_cell(self, model: Any, index: QModelIndex) -> None:
         """Display the value at ``index`` of ``model`` (a TableModel or ResultModel)."""
         self._model, self._index = model, index
-        self._value = model.raw_value(index.row(), index.column()) if model and index.isValid() else None
+        raw = model.raw_value(index.row(), index.column()) if model and index.isValid() else None
+        if isinstance(raw, (bytearray, memoryview)):
+            raw = bytes(raw)
+        self._value = raw
         if isinstance(self._value, bytes):
             mode = MODE_IMAGE if looks_like_image(self._value) else MODE_HEX
+        elif isinstance(self._value, (dict, list)):
+            mode = MODE_JSON
         elif isinstance(self._value, str) and self._value.lstrip()[:1] in ("{", "["):
             mode = MODE_JSON if self._is_json(self._value) else MODE_TEXT
         else:
@@ -164,6 +169,8 @@ class EditCellDock(QDockWidget):
         if mode == MODE_TEXT:
             if isinstance(value, bytes):
                 self.text_edit.setPlainText(value.decode("utf-8", errors="replace"))
+            elif isinstance(value, (dict, list)):
+                self.text_edit.setPlainText(json.dumps(value, ensure_ascii=False))
             else:
                 self.text_edit.setPlainText("" if value is None else str(value))
         elif mode == MODE_HEX:
@@ -178,10 +185,13 @@ class EditCellDock(QDockWidget):
                 self.image_label.setPixmap(QPixmap())
                 self.image_label.setText("The cell does not contain an image.")
         else:
-            try:
-                pretty = json.dumps(json.loads(value), indent=4, ensure_ascii=False) if value else ""
-            except (TypeError, ValueError):
-                pretty = "" if value is None else str(value)
+            if isinstance(value, (dict, list)):
+                pretty = json.dumps(value, indent=4, ensure_ascii=False)
+            else:
+                try:
+                    pretty = json.dumps(json.loads(value), indent=4, ensure_ascii=False) if value else ""
+                except (TypeError, ValueError):
+                    pretty = "" if value is None else str(value)
             self.json_edit.setPlainText(pretty)
         for editor in (self.text_edit, self.hex_edit, self.json_edit):
             editor.blockSignals(False)
@@ -197,10 +207,16 @@ class EditCellDock(QDockWidget):
         elif isinstance(value, bytes):
             kind = ui_text("Image") if looks_like_image(value) else ui_text("Binary")
             self.info_label.setText(f"{kind}, {len(value)} bytes")
+        elif isinstance(value, bool):
+            self.info_label.setText("Bool")
         elif isinstance(value, (int, float)):
             self.info_label.setText(f"{type(value).__name__.capitalize()}")
-        else:
+        elif isinstance(value, str):
             self.info_label.setText(ui_text("Text") + f" · {len(value)}")
+        elif isinstance(value, (dict, list)):
+            self.info_label.setText(f"JSON · {len(value)}")
+        else:
+            self.info_label.setText(type(value).__name__)
         if self._dirty:
             self.info_label.setText(self.info_label.text() + "  (edited, press Apply)")
 

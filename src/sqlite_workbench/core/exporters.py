@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import base64
 import csv
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 import json
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
+from uuid import UUID
 
 from sqlite_workbench.core.connection import DatabaseLike
 from sqlite_workbench.core.database import Database
@@ -46,8 +49,18 @@ def iter_rows(db: DatabaseLike, table: str, batch_size: int = 1000) -> tuple[lis
 def _csv_value(value: Any) -> Any:
     if value is None:
         return ""
-    if isinstance(value, bytes):
-        return value.hex()
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value).hex()
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ")
+    if isinstance(value, (date, time)):
+        return value.isoformat()
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, (Decimal, UUID, timedelta)):
+        return str(value)
     return value
 
 
@@ -75,9 +88,15 @@ def export_csv(db: DatabaseLike, table: str, path: str | Path, options: CsvExpor
 
 
 def _json_value(value: Any) -> Any:
-    """BLOBs are not valid JSON, so they are written as base64 text."""
-    if isinstance(value, bytes):
-        return base64.b64encode(value).decode("ascii")
+    """Convert non-JSON-native SQL values (BLOB, Decimal, datetime, UUID, ...) safely."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return base64.b64encode(bytes(value)).decode("ascii")
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ")
+    if isinstance(value, (date, time)):
+        return value.isoformat()
+    if isinstance(value, (Decimal, UUID, timedelta)):
+        return str(value)
     return value
 
 
