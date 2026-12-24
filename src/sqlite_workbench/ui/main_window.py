@@ -8,7 +8,7 @@ from sqlite_workbench.utils.i18n import label as ui_text
 from pathlib import Path
 
 from PySide6.QtCore import QModelIndex, Qt
-from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QKeySequence
+from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -62,6 +62,9 @@ class MainWindow(QMainWindow):
         self.ctx = AppContext(settings)
         self.settings = self.ctx.settings
         self.project_path: str | None = None
+        icon = QIcon(str(Path(__file__).resolve().parents[1] / "resources" / "workbench.ico"))
+        QApplication.setWindowIcon(icon)
+        self.setWindowIcon(icon)
         self.setWindowTitle(APP_NAME)
         self.resize(1200, 780)
         self.setAcceptDrops(True)

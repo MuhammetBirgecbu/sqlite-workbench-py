@@ -678,3 +678,10 @@ def test_accept_unchanged_books_dialog(win):
     assert dialog.result() == 1
     assert not win.ctx.db.connection.in_transaction
     assert win.ctx.db.query_value("PRAGMA foreign_keys") == 1
+
+
+def test_application_icon(win):
+    sizes = {s.width() for s in win.windowIcon().availableSizes()}
+    assert {16, 32, 48, 256} <= sizes
+    assert not win.structure_tab.logo.pixmap().isNull()
+    assert win.windowIcon().cacheKey() == QApplication.windowIcon().cacheKey()

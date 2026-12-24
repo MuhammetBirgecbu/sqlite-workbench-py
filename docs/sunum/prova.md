@@ -1,6 +1,10 @@
-# SQLite Workbench 0.3.2 sunum provası
+# SQLite Workbench 0.3.3 sunum provası
 
 **Hedef süre 10 dakika.** Bu dağılım sunum içindir. Herkes kendi kod katkısını ayrıca ve gerçeğe uygun biçimde anlatmalı.
+
+## Açılış sorusu
+
+“Kitapçının en yüksek gelir elde ettiği ay hangisi? Bunu görmek için yeni bir rapor programı açmamız gerekiyor mu?” İlk sorguda 12 ayı gösterin. Şubatta 8.294,80, nisanda 5.788,20 gelir görünüyor. Aradaki fark 2.506,60. Ardından bu veriyi nasıl sakladığınızı, ilişkileri ve kayıt düzenlemeyi anlatın.
 
 ## Dersten önce
 
