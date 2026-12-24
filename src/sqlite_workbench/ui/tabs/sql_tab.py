@@ -26,7 +26,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from sqlite_workbench.core.database import Database
 from sqlite_workbench.core.executor import StatementResult, execute_statement
+from sqlite_workbench.core.remote import RemoteDatabase
 from sqlite_workbench.core.sqlutils import Statement, first_keyword, split_statements, statement_at
 from sqlite_workbench.models.result_model import ResultModel
 from sqlite_workbench.ui.context import AppContext
@@ -315,6 +317,22 @@ class SqlTab(QWidget):
         if not statements:
             self.messages.setPlainText(ui_text("Nothing to execute."))
             return
+        if (
+            isinstance(self.ctx.db, RemoteDatabase)
+            and self.ctx.db.driver.ddl_auto_commits
+            and self.ctx.db.has_unsaved_changes
+            and any(first_keyword(s.text) in {"CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME"} for s in statements)
+        ):
+            answer = QMessageBox.question(
+                self,
+                ui_text("Execute SQL"),
+                ui_text(
+                    "DDL statements (CREATE/ALTER/DROP/TRUNCATE/RENAME) automatically commit "
+                    "pending changes on MySQL/MariaDB and cannot be reverted. Continue?"
+                ),
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
         self.messages.clear()
         last_rows: StatementResult | None = None
         schema_changed = data_changed = False
@@ -337,11 +355,12 @@ class SqlTab(QWidget):
                     QApplication.processEvents()
             return int(progress.wasCanceled())
 
-        connection = self.ctx.db.connection
-        connection.set_progress_handler(cancelled, 5000)
+        sqlite_conn = self.ctx.db.connection if isinstance(self.ctx.db, Database) else None
+        if sqlite_conn is not None:
+            sqlite_conn.set_progress_handler(cancelled, 5000)
         try:
             for statement in statements:
-                if cancelled():
+                if sqlite_conn is not None and cancelled():
                     self.messages.appendPlainText(ui_text("Stopped."))
                     break
                 attempted += 1
@@ -358,7 +377,8 @@ class SqlTab(QWidget):
                     editor.highlight_error(statement.start, statement.end)
                     break
         finally:
-            connection.set_progress_handler(None, 0)
+            if sqlite_conn is not None:
+                sqlite_conn.set_progress_handler(None, 0)
             progress.close()
             progress.deleteLater()
         # Show rows in the order the query returned them until a header is clicked.

@@ -154,13 +154,15 @@ class ExportDialog(QDialog):
             total = sum(export_csv(db, t, Path(folder) / f"{t}.csv", self._csv_options()) for t in tables)
             return f"Export completed: {len(tables)} files, {total} rows."
         if self.fmt == FORMAT_JSON:
-            name = tables[0] if len(tables) == 1 else (Path(str(db.path)).stem if db.path else "export")
+            db_path = getattr(db, "path", None)
+            name = tables[0] if len(tables) == 1 else (Path(str(db_path)).stem if db_path else "export")
             path = self._ask_file(f"{name}.json", "JSON files (*.json);;All files (*)")
             if not path:
                 return ""
             rows = export_json(db, tables, path, indent=2 if self.pretty_check.isChecked() else None)
             return f"Export completed: {rows} rows written."
-        name = Path(str(db.path)).stem if db.path else "dump"
+        db_path = getattr(db, "path", None)
+        name = Path(str(db_path)).stem if db_path else "dump"
         path = self._ask_file(f"{name}.sql", "SQL files (*.sql);;All files (*)")
         if not path:
             return ""

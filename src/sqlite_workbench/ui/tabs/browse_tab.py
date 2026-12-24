@@ -48,6 +48,11 @@ class BrowseTab(QWidget):
         ctx.schema_changed.connect(self._refresh_table_list)
         ctx.data_changed.connect(self.reload)
         ctx.state_changed.connect(self._update_buttons)
+        ctx.connection_changed.connect(self._on_connection_changed)
+
+    def _on_connection_changed(self) -> None:
+        self.model.db = self.ctx.db
+        self._update_buttons()
 
     # ------------------------------------------------------------- UI
     def _build_ui(self) -> None:
@@ -215,8 +220,10 @@ class BrowseTab(QWidget):
 
     # ------------------------------------------------------------ status
     def _update_buttons(self) -> None:
+        show_edit_buttons = not self.ctx.db.is_open or self.ctx.db.capabilities.edit_rows
         editable = self.model.editable and self.ctx.db.is_open
         for button in (self.add_button, self.duplicate_button, self.delete_button):
+            button.setVisible(show_edit_buttons)
             button.setEnabled(editable)
         if not self.ctx.db.is_open:
             self.table_combo.clear()

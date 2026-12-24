@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QFileDialog,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QDockWidget,
@@ -27,11 +28,13 @@ from PySide6.QtWidgets import (
 
 from sqlite_workbench import APP_NAME, __version__
 from sqlite_workbench.core import tools
-from sqlite_workbench.core.database import DatabaseError
+from sqlite_workbench.core.database import Database, DatabaseError
+from sqlite_workbench.core.drivers import ConnectParams, Driver
 from sqlite_workbench.core.importers import import_sql_file
 from sqlite_workbench.core.table_builder import drop_object
 from sqlite_workbench.models.formatting import DisplayOptions
 from sqlite_workbench.ui.context import AppContext
+from sqlite_workbench.ui.dialogs.connection_dialog import ConnectionDialog
 from sqlite_workbench.ui.dialogs.export_dialog import FORMAT_CSV, FORMAT_JSON, FORMAT_SQL, ExportDialog
 from sqlite_workbench.ui.dialogs.import_csv_dialog import ImportCsvDialog
 from sqlite_workbench.ui.dialogs.index_dialog import IndexDialog
@@ -45,6 +48,7 @@ from sqlite_workbench.ui.tabs.browse_tab import BrowseTab
 from sqlite_workbench.ui.tabs.pragmas_tab import PragmasTab
 from sqlite_workbench.ui.tabs.sql_tab import SqlTab
 from sqlite_workbench.ui.tabs.structure_tab import StructureTab
+from sqlite_workbench.utils.connections import ConnectionProfile
 from sqlite_workbench.utils.project import PROJECT_SUFFIX, Project, load_project, save_project
 from sqlite_workbench.utils.settings import Settings
 from sqlite_workbench.utils.themes import apply_theme
@@ -112,6 +116,9 @@ class MainWindow(QMainWindow):
             "open_db_ro": self._action(ui_text("Open Database &Read Only..."), lambda: self.ask_open_database(True),
                                        "Ctrl+Shift+O", sp.SP_DialogOpenButton,
                                        "Open an existing database file in read-only mode"),
+            "connect_db": self._action(ui_text("Connect to &Database..."), self.ask_connect_database,
+                                       "Ctrl+Shift+N", sp.SP_DriveNetIcon,
+                                       "Connect to PostgreSQL, MySQL, MariaDB, or SQLite"),
             "close_db": self._action(ui_text("&Close Database"), self.close_database, "Ctrl+W",
                                      sp.SP_DialogCloseButton, "Close the current database file"),
             "write": self._action(ui_text("&Write Changes"), self.write_changes, QKeySequence.StandardKey.Save,
@@ -217,7 +224,7 @@ class MainWindow(QMainWindow):
     def _create_menus(self) -> None:
         a = self.actions
         file_menu = self.menuBar().addMenu(ui_text("&File"))
-        for name in ("new_db", "new_memory_db", "open_db", "open_db_ro"):
+        for name in ("new_db", "new_memory_db", "open_db", "open_db_ro", "connect_db"):
             file_menu.addAction(a[name])
         file_menu.addAction(a["close_db"])
         self.backup_action = self._action(ui_text("Save database copy..."), self.backup_database)
@@ -239,6 +246,8 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         self.recent_menu = file_menu.addMenu(ui_text("Recent Files"))
         self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
+        self.recent_connections_menu = file_menu.addMenu(ui_text("Recent Connections"))
+        self.recent_connections_menu.aboutToShow.connect(self._fill_recent_connections_menu)
         file_menu.addSeparator()
         file_menu.addAction(a["exit"])
 
@@ -318,6 +327,7 @@ class MainWindow(QMainWindow):
         open_button.setMenu(open_menu)
         open_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         toolbar.addWidget(open_button)
+        toolbar.addAction(self.actions["connect_db"])
         toolbar.addAction(self.actions["write"])
         toolbar.addAction(self.actions["revert"])
         toolbar.addSeparator()
@@ -350,30 +360,67 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.read_only_label)
         self.statusBar().addPermanentWidget(self.encoding_label)
 
+    def _fill_recent_connections_menu(self) -> None:
+        self.recent_connections_menu.clear()
+        found = False
+        for profile_id in self.settings.recent_connections:
+            profile = self.ctx.connections.get(profile_id)
+            if profile is None:
+                continue
+            found = True
+            action = self.recent_connections_menu.addAction(f"{profile.name} ({profile.kind})")
+            action.triggered.connect(lambda _c=False, p=profile: self.connect_profile(p))
+        if found:
+            self.recent_connections_menu.addSeparator()
+            self.recent_connections_menu.addAction(ui_text("Clear List"), self.settings.clear_recent_connections)
+        else:
+            self.recent_connections_menu.addAction("(empty)").setEnabled(False)
+
     # -------------------------------------------------------------- state
     def _update_state(self) -> None:
         db = self.ctx.db
         is_open = db.is_open
+        caps = db.capabilities
         writable = is_open and not db.read_only
         dirty = db.has_unsaved_changes
         a = self.actions
+        self.tabs.setTabVisible(TAB_PRAGMAS, not is_open or caps.pragmas)
         self.diagram_action.setEnabled(is_open)
-        self.backup_action.setEnabled(is_open and not dirty)
-        a["write"].setEnabled(dirty)
-        a["revert"].setEnabled(dirty)
-        for name in ("close_db", "save_project", "export_sql", "export_csv", "export_json",
-                     "integrity", "quick_check", "fk_check", "goto_row"):
-            a[name].setEnabled(is_open)
-        for name in ("create_table", "create_index", "import_sql", "import_csv", "compact", "optimize"):
-            a[name].setEnabled(writable)
+        self.backup_action.setEnabled(is_open and caps.backup and not dirty)
+        a["write"].setEnabled(dirty and caps.transactions)
+        a["revert"].setEnabled(dirty and caps.transactions)
+        a["close_db"].setEnabled(is_open)
+        a["save_project"].setEnabled(is_open)
+        a["export_csv"].setEnabled(is_open)
+        a["export_json"].setEnabled(is_open)
+        a["goto_row"].setEnabled(is_open)
+        a["export_sql"].setEnabled(is_open and caps.sql_dump)
+        for name in ("integrity", "quick_check", "fk_check"):
+            a[name].setEnabled(is_open and caps.maintenance)
+        for name in ("compact", "optimize"):
+            a[name].setEnabled(writable and caps.maintenance)
+        for name in ("create_table", "create_index"):
+            a[name].setEnabled(writable and caps.alter_table)
+        a["import_sql"].setEnabled(writable and caps.sql_dump)
+        a["import_csv"].setEnabled(writable and caps.csv_import)
         self.structure_tab._update_actions()
         self.read_only_label.setVisible(is_open and db.read_only)
-        name = (str(db.path) if db.path else ":memory:") if is_open else ""
-        self.setWindowTitle(f"{APP_NAME} - {name}[*]" if is_open else APP_NAME)
+        if not is_open:
+            self.setWindowTitle(APP_NAME)
+            self.encoding_label.setText("")
+        elif self.ctx.is_remote:
+            profile = self.ctx.active_profile
+            label = profile.name if profile is not None else db.display_name
+            engine = self.ctx.remote_db.dialect.name
+            self.setWindowTitle(f"{APP_NAME} - {label} ({engine})[*]")
+            self.encoding_label.setText(self.ctx.server_summary)
+        else:
+            name = db.display_name
+            self.setWindowTitle(f"{APP_NAME} - {name}[*]")
+            if caps.pragmas and not dirty:
+                encoding = db.query_value("PRAGMA encoding")
+                self.encoding_label.setText(str(encoding))
         self.setWindowModified(dirty)
-        if is_open:
-            encoding = db.query_value("PRAGMA encoding") if not dirty else self.encoding_label.text()
-            self.encoding_label.setText(str(encoding))
 
     def _error(self, title: str, error: Exception | str) -> None:
         QMessageBox.warning(self, title, str(error))
@@ -424,7 +471,7 @@ class MainWindow(QMainWindow):
         if not Path(path).suffix:
             path += ".db"
         try:
-            self.ctx.db.create(path)
+            self.ctx.use_sqlite().create(path)
         except DatabaseError as exc:
             self._error(ui_text("New Database"), exc)
             return
@@ -434,7 +481,7 @@ class MainWindow(QMainWindow):
     def new_memory_database(self) -> None:
         """Open a temporary database that only lives in memory."""
         if self.maybe_save():
-            self.ctx.db.open_memory()
+            self.ctx.use_sqlite().open_memory()
             self._after_open(None)
 
     def ask_open_database(self, read_only: bool = False) -> None:
@@ -444,6 +491,55 @@ class MainWindow(QMainWindow):
         if path:
             self.open_database(path, read_only)
 
+    def ask_connect_database(self) -> None:
+        """Show the ConnectionDialog for SQLite or remote SQL connections."""
+        dialog = ConnectionDialog(self.ctx.connections, parent=self)
+        if not dialog.exec():
+            return
+        if dialog.result_kind == "sqlite":
+            self.ask_open_database(False)
+            return
+        if dialog.selected_profile is not None and dialog.connect_params is not None:
+            self.connect_profile(dialog.selected_profile, params=dialog.connect_params)
+
+    def connect_profile(
+        self,
+        profile: ConnectionProfile,
+        params: ConnectParams | None = None,
+        driver: Driver | None = None,
+    ) -> bool:
+        """Connect to a remote SQL profile (prompting for password if absent)."""
+        if not self.maybe_save():
+            return False
+        if params is None:
+            password = self.ctx.connections.get_password(profile.id) if profile.save_password else None
+            if password is None:
+                entered, ok = QInputDialog.getText(
+                    self,
+                    ui_text("Connect to Database"),
+                    ui_text("Enter password for {}").format(profile.name),
+                    QLineEdit.EchoMode.Password,
+                )
+                if not ok:
+                    return False
+                password = entered
+            params = profile.to_connect_params(password=password)
+        try:
+            self.ctx.connect_remote(profile, params, driver=driver)
+        except DatabaseError as exc:
+            self._error(ui_text("Connect to Database"), exc)
+            return False
+        self.project_path = None
+        if self.ctx.connections.get(profile.id) is not None:
+            self.settings.add_recent_connection(profile.id)
+        self.sql_tab.result_model.set_result([], [])
+        self.plot_dock.set_model(None)
+        self.tabs.setCurrentIndex(TAB_STRUCTURE)
+        self.ctx.refresh_schema()
+        self.structure_tab._refresh_schemas()
+        self.statusBar().showMessage(self.ctx.server_summary, 5000)
+        return True
+
     def open_database(self, path: str, read_only: bool = False) -> bool:
         """Open ``path`` (asking about pending changes first). Returns True on success."""
         if path.lower().endswith(PROJECT_SUFFIX):
@@ -451,7 +547,7 @@ class MainWindow(QMainWindow):
         if not self.maybe_save():
             return False
         try:
-            self.ctx.db.open(path, read_only=read_only)
+            self.ctx.use_sqlite().open(path, read_only=read_only)
         except DatabaseError as exc:
             self._error(ui_text("Open Database"), exc)
             return False
@@ -509,17 +605,36 @@ class MainWindow(QMainWindow):
             self.open_project(path)
 
     def open_project(self, path: str) -> bool:
-        """Open the database and SQL tabs stored in a project file."""
+        """Open the database (or remote connection profile) and SQL tabs stored in a project file."""
         try:
             project = load_project(path)
         except (OSError, ValueError) as exc:
             self._error(ui_text("Open Project"), exc)
             return False
-        if Path(project.database).suffix.lower() == PROJECT_SUFFIX:
-            self._error(ui_text("Open Project"), ui_text("Choose a database file"))
-            return False
-        if not self.open_database(project.database, project.read_only):
-            return False
+        if project.connection is not None:
+            profile_id = project.connection["profile_id"]
+            profile = self.ctx.connections.get(profile_id)
+            if profile is None:
+                answer = QMessageBox.question(
+                    self,
+                    ui_text("Open Project"),
+                    ui_text(
+                        "This project references a remote connection profile ({}) that is not "
+                        "saved on this computer. Open the connection dialog?"
+                    ).format(project.connection.get("name") or profile_id),
+                )
+                if answer == QMessageBox.StandardButton.Yes:
+                    self.ask_connect_database()
+                return False
+            if not self.connect_profile(profile):
+                return False
+        else:
+            assert project.database is not None
+            if Path(project.database).suffix.lower() == PROJECT_SUFFIX:
+                self._error(ui_text("Open Project"), ui_text("Choose a database file"))
+                return False
+            if not self.open_database(project.database, project.read_only):
+                return False
         self.project_path = path
         self.sql_tab.restore_tabs(project.sql_tabs)
         self.sql_tab.editor_tabs.setCurrentIndex(min(project.current_tab, self.sql_tab.editor_tabs.count() - 1))
@@ -527,24 +642,45 @@ class MainWindow(QMainWindow):
             self.browse_tab.select_table(project.browse_table)
         if project.sql_tabs:
             self.tabs.setCurrentIndex(TAB_SQL)
-            self.show_plot()
+            if not self.ctx.is_remote:
+                self.show_plot()
         self.settings.add_recent_file(path)
         return True
 
     def save_project(self) -> None:
-        """Save the database path and SQL tabs into a project file."""
+        """Save the database path (or remote profile reference) and SQL tabs into a project file."""
         db = self.ctx.db
-        if not db.is_open or db.path is None:
-            self._error(ui_text("Save Project"), "Only databases stored in a file can be saved in a project.")
-            return
-        path = self.project_path
-        if not path:
-            suggestion = str(Path(db.path).with_suffix(PROJECT_SUFFIX))
-            path, _ = QFileDialog.getSaveFileName(self, "Save project", suggestion, PROJECT_FILTER)
-            if not path:
+        if self.ctx.is_remote:
+            profile = self.ctx.active_profile
+            if profile is None:
+                self._error(ui_text("Save Project"), "Save the connection profile first before saving a project.")
                 return
-        project = Project(str(db.path), db.read_only, self.browse_tab.current_table(),
-                          self.sql_tab.editor_tabs.currentIndex(), self.sql_tab.tab_contents())
+            path = self.project_path
+            if not path:
+                suggestion = str(Path(self.settings.default_directory) / f"{profile.name}{PROJECT_SUFFIX}")
+                path, _ = QFileDialog.getSaveFileName(self, "Save project", suggestion, PROJECT_FILTER)
+                if not path:
+                    return
+            project = Project(
+                database=None,
+                read_only=db.read_only,
+                browse_table=self.browse_tab.current_table(),
+                current_tab=self.sql_tab.editor_tabs.currentIndex(),
+                sql_tabs=self.sql_tab.tab_contents(),
+                connection={"profile_id": profile.id, "name": profile.name, "kind": profile.kind},
+            )
+        else:
+            if not isinstance(db, Database) or not db.is_open or db.path is None:
+                self._error(ui_text("Save Project"), "Only databases stored in a file can be saved in a project.")
+                return
+            path = self.project_path
+            if not path:
+                suggestion = str(Path(db.path).with_suffix(PROJECT_SUFFIX))
+                path, _ = QFileDialog.getSaveFileName(self, "Save project", suggestion, PROJECT_FILTER)
+                if not path:
+                    return
+            project = Project(str(db.path), db.read_only, self.browse_tab.current_table(),
+                              self.sql_tab.editor_tabs.currentIndex(), self.sql_tab.tab_contents())
         try:
             save_project(project, path)
         except OSError as exc:
@@ -791,7 +927,7 @@ class MainWindow(QMainWindow):
         path = files[0]
         suffix = Path(path).suffix.lower()
         event.acceptProposedAction()
-        if suffix in (".csv", ".tsv") and self.ctx.db.is_open and not self.ctx.db.read_only:
+        if suffix in (".csv", ".tsv") and self.ctx.db.is_open and not self.ctx.db.read_only and self.ctx.db.capabilities.csv_import:
             self.import_csv(path)
         elif suffix == ".sql":
             self.tabs.setCurrentIndex(TAB_SQL)

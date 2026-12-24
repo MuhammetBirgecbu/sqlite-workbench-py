@@ -90,6 +90,22 @@ class Settings:
         """Forget all recent files."""
         self._qs.setValue("paths/recent_files", [])
 
+    @property
+    def recent_connections(self) -> list[str]:
+        """Recently opened remote connection profile IDs, newest first."""
+        value = self._qs.value("connections/recent", [])
+        if isinstance(value, str):
+            value = [value]
+        return [str(v) for v in (value or [])]
+
+    def add_recent_connection(self, profile_id: str) -> None:
+        ids = [i for i in self.recent_connections if i != profile_id]
+        ids.insert(0, profile_id)
+        self._qs.setValue("connections/recent", ids[:MAX_RECENT_FILES])
+
+    def clear_recent_connections(self) -> None:
+        self._qs.setValue("connections/recent", [])
+
     # --------------------------------------------------------------- window
     def window_state(self) -> tuple[QByteArray | None, QByteArray | None]:
         """Saved ``(geometry, dock/toolbar state)`` of the main window."""
