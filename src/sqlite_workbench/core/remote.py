@@ -200,6 +200,13 @@ class RemoteDatabase:
         except Exception as exc:
             raise DatabaseError(str(exc)) from exc
 
+    def estimate_row_count(self, table: str) -> int | None:
+        """Return a fast catalog row-count estimate when supported by the server."""
+        try:
+            return self.driver.estimate_row_count(table, self.current_schema)
+        except Exception:
+            return None
+
     # -------------------------------------------------------------- execution
     def execute(
         self, sql: str, params: Sequence[Any] | dict[str, Any] = (), source: str = SOURCE_APP

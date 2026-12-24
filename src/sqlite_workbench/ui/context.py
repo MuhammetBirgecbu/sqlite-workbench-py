@@ -11,6 +11,7 @@ from sqlite_workbench.core.remote import RemoteDatabase
 from sqlite_workbench.core.schema import Schema
 from sqlite_workbench.utils.connections import ConnectionProfile, ConnectionStore
 from sqlite_workbench.utils.settings import Settings
+from sqlite_workbench.ui.worker import RemoteWorker
 
 
 class AppContext(QObject):
@@ -42,6 +43,7 @@ class AppContext(QObject):
         self.db: DatabaseLike = self.sqlite_db
         self.active_profile: ConnectionProfile | None = None
         self.schema: Schema | None = None
+        self.worker = RemoteWorker(self)
         for backend in (self.sqlite_db, self.remote_db):
             backend.add_log_listener(lambda sql, src, b=backend: b is self.db and self.sql_logged.emit(sql, src))
             backend.add_change_listener(lambda b=backend: b is self.db and self.state_changed.emit())
@@ -64,6 +66,7 @@ class AppContext(QObject):
 
     def use_sqlite(self) -> Database:
         """Switch the active backend back to SQLite (closing any remote connection)."""
+        self.worker.shutdown()
         if self.remote_db.is_open:
             self.remote_db.close()
         changed = self.db is not self.sqlite_db or self.active_profile is not None

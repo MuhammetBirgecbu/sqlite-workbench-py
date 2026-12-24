@@ -141,6 +141,10 @@ class Driver(ABC):
         """Available schemas/namespaces (only meaningful when ``supports_schemas``)."""
         return []
 
+    def estimate_row_count(self, table: str, schema: str | None = None) -> int | None:
+        """Return a fast catalog estimate for ``table``, or ``None`` if unavailable."""
+        return None
+
     def set_schema(self, schema: str) -> None:
         """Switch the active default schema/namespace."""
 

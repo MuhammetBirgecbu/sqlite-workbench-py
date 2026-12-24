@@ -83,6 +83,32 @@ FROM satis GROUP BY Ay ORDER BY Ay;
 
 ![Kitapçı veritabanının ilişki diyagramı](docs/screenshots/diagram.png)
 
+## Uzak Veritabanları (PostgreSQL, MySQL, MariaDB)
+
+`0.4.0` ile SQLite dosyalarının yanında **PostgreSQL**, **MySQL** ve **MariaDB** sunucularına da bağlanabilirsiniz.
+
+1. Üst araç çubuğundan **Veritabanına bağlan…** (veya **Dosya → Veritabanına bağlan…**, `Ctrl+Shift+N`) penceresini açın.
+2. Motor kartını seçin (**SQLite**, **PostgreSQL**, **MySQL**, **MariaDB**).
+3. **Sunucu (Host)** veya **URL** (`postgresql://kullanici:sifre@host:5432/veritabani`) modunu kullanın.
+4. **Bağlantıyı test et** ile bağlantıyı arka planda doğrulayın, isterseniz **Kaydet** ile profili saklayın ve **Bağlan**'a basın.
+
+### Uzak Bağlantılarda Neler Var?
+- **Şifre güvenliği:** Şifreler `keyring` üzerinden işletim sistemi şifre kasasında saklanır; düz metin `.ini` veya `.swproj` (v2) dosyalarına yazılmaz.
+- **Şema ağacı ve PostgreSQL şema seçici:** Tablo, view, indeks, trigger ve yabancı anahtarlar (`pg_catalog` / `information_schema`) okunur; ER diyagramı uzak bağlantıda da çalışır.
+- **Verilere göz at (salt okunur):** Filtre, arama, sıralama ve büyük tablolarda hızlı tahmini satır sayısı (`~satır`).
+- **SQL çalıştır (asenkron):** Uzun sorgular arayüzü dondurmaz, **Durdur** butonu sorguyu sunucuda iptal eder. PostgreSQL'de otomatik `SAVEPOINT` ile hatalı komut önceki değişiklikleri bozmaz; MySQL/MariaDB'de bekleyen değişiklik varken DDL onayı sorulur.
+- **Dışa aktarma:** CSV ve JSON aktarımı desteklenir.
+- **SQLite'a özel özellikler:** Uzak bağlantılarda *Veritabanı ayarları (Pragmas)* sekmesi, tablo tasarımı, `VACUUM` ve SQL dump araçları gizlenir.
+
+### Docker ile Canlı Uzak Testler
+```powershell
+docker compose -f docker/compose.test.yml up -d
+$env:SW_TEST_PG_DSN="postgresql://sw_user:sw_password@localhost:5432/sw_test"
+$env:SW_TEST_MYSQL_DSN="mysql://sw_user:sw_password@localhost:3306/sw_test"
+$env:SW_TEST_MARIADB_DSN="mysql://sw_user:sw_password@localhost:3307/sw_test"
+python -m pytest -m remote -v
+```
+
 ## Kullanım sınırları ve veri güvenliği
 
 - **Dosya → Veritabanını yedekle** seçeneği bekleyen değişiklikler kapandıktan sonra yeni bir dosya oluşturur. Mevcut dosyanın üzerine yazmaz.
@@ -90,13 +116,14 @@ FROM satis GROUP BY Ay ORDER BY Ay;
 - Başlıklı CSV verilerini mevcut tabloya eklerken yazılabilir sütun adları eşleşmelidir. Başlıksız dosyalarda sıra önemlidir. Excel için UTF-8 BOM, gerektiğinde CP1254 seçilebilir.
 - Veri tablosu satırları 1.000’lik gruplarla yükler. SQL sonuçlarında ilk 10.000 satır görünür. Sonuçların dışa aktarımı da bu satırlarla sınırlıdır. Tüm tablo için Dosya menüsünden dışa aktarın.
 - Yeni kayıt formu tek sütunlu yabancı anahtar için ilk 500 seçeneği gösterir. Daha sonraki anahtarları elle yazabilirsiniz. Zorunlu alanlar yıldızlıdır.
-- Şifreli veritabanları ve uzak sunucular desteklenmez. Bazı ayrıntılı uyarılar ve SQLite hata metinleri İngilizce kalabilir.
+- Şifreli SQLite veritabanları ve SSH tüneli desteklenmez. Uzak bağlantılarda *Verilere göz at* salt okunurdur. Bazı ayrıntılı uyarılar ve veritabanı hata metinleri İngilizce kalabilir.
 
 ## Kısayollar
 
 | Kısayol | İşlev |
 |---|---|
 | Ctrl+N / Ctrl+O / Ctrl+Shift+O | Oluştur, aç veya salt okunur aç |
+| Ctrl+Shift+N | Veritabanına bağlan (SQLite / PostgreSQL / MySQL / MariaDB) |
 | Ctrl+S / Ctrl+W | Değişiklikleri kaydet veya veritabanını kapat |
 | Ctrl+Shift+D | İlişki diyagramı |
 | Alt+1 … Alt+4 | Ana sekmeler arasında geçiş |

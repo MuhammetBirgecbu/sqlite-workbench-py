@@ -244,7 +244,8 @@ class BrowseTab(QWidget):
             last = (last_row + 1) if last_row >= 0 else self.model.rowCount()
             if self.model.rowCount() and self.view.rowViewportPosition(self.model.rowCount()-1) < self.view.viewport().height():
                 last = self.model.rowCount()
-            self.status_label.setText(f"{max(first, 1)}–{last} / {total}")
+            prefix = "~" if self.model.total_is_estimated else ""
+            self.status_label.setText(f"{max(first, 1)}–{last} / {prefix}{total}")
         self.goto_spin.setMaximum(max(total, 1))
 
     def _show_error(self, message: str) -> None:

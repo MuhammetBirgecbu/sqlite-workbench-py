@@ -110,6 +110,19 @@ class PostgresDriver(Driver):
         self.execute(f"SET search_path TO {self.dialect.quote_identifier(schema)}")
         self._schema = schema
 
+    def estimate_row_count(self, table: str, schema: str | None = None) -> int | None:
+        target = schema or self._schema or "public"
+        row = self.execute(
+            "SELECT c.reltuples::bigint "
+            "FROM pg_catalog.pg_class c "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = %s AND c.relname = %s",
+            (target, table),
+        ).fetchone()
+        if not row or row[0] is None or int(row[0]) < 0:
+            return None
+        return int(row[0])
+
     def load_schema(self, schema: str | None = None) -> Schema:
         target = schema or self._schema or "public"
         result = Schema()

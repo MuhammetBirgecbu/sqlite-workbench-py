@@ -942,5 +942,6 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.settings.save_window_state(self.saveGeometry(), self.saveState())
+        self.ctx.worker.shutdown()
         self.ctx.db.close()
         event.accept()

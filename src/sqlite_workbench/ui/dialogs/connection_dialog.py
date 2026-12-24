@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from sqlite_workbench.core.drivers import DEFAULT_PORTS, ConnectParams, Driver, create_driver
 from sqlite_workbench.utils.connections import ConnectionProfile, ConnectionStore
 from sqlite_workbench.utils.i18n import label as ui_text
+from sqlite_workbench.ui.worker import run_in_thread
 
 _ICONS_DIR = Path(__file__).resolve().parents[2] / "resources" / "db_icons"
 _ENGINES: tuple[tuple[str, str], ...] = (
@@ -216,7 +217,7 @@ class ConnectionDialog(QDialog):
         # Test status line
         test_row = QHBoxLayout()
         self.test_button = QPushButton(ui_text("Test Connection"))
-        self.test_button.clicked.connect(self.test_connection)
+        self.test_button.clicked.connect(self.test_connection_async)
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
         test_row.addWidget(self.test_button)
@@ -433,6 +434,40 @@ class ConnectionDialog(QDialog):
                 drv.close()
             except Exception:
                 pass
+
+    def test_connection_async(self) -> None:
+        """Run ``Test Connection`` on a background thread so timeouts never freeze the dialog."""
+        if self._selected_kind == "sqlite":
+            return
+        try:
+            _profile, params = self.build_params_and_profile()
+        except ValueError as exc:
+            self.status_label.setText(str(exc))
+            return
+
+        self.test_button.setEnabled(False)
+        self.status_label.setText(ui_text("Testing connection…"))
+
+        def _probe() -> str:
+            drv = self._driver_factory(params.kind)
+            try:
+                drv.connect(params)
+                return drv.server_version()
+            finally:
+                try:
+                    drv.close()
+                except Exception:
+                    pass
+
+        def _ok(version: str) -> None:
+            self.test_button.setEnabled(self._selected_kind != "sqlite")
+            self.status_label.setText(f"{ui_text('Connection succeeded')}: {version}")
+
+        def _fail(msg: str) -> None:
+            self.test_button.setEnabled(self._selected_kind != "sqlite")
+            self.status_label.setText(f"{ui_text('Connection failed')}: {msg}")
+
+        self._probe_worker = run_in_thread(self, _probe, on_done=_ok, on_error=_fail)
 
     def _on_connect_clicked(self) -> None:
         if self._selected_kind == "sqlite":

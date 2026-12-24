@@ -257,6 +257,7 @@ TR = {
     "Schema:": "Şema:",
     "Connect read-only": "Salt okunur bağlan",
     "Test Connection": "Bağlantıyı test et",
+    "Testing connection…": "Bağlantı test ediliyor…",
     "Connect": "Bağlan",
     "Connection succeeded": "Bağlantı başarılı",
     "Connection failed": "Bağlantı başarısız",

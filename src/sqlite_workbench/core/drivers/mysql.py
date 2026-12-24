@@ -139,6 +139,16 @@ class MySqlDriver(Driver):
         engine = "MariaDB" if "mariadb" in ver.lower() else "MySQL"
         return f"{engine} {ver}".strip()
 
+    def estimate_row_count(self, table: str, schema: str | None = None) -> int | None:
+        row = self.execute(
+            "SELECT TABLE_ROWS FROM information_schema.TABLES "
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
+            (table,),
+        ).fetchone()
+        if not row or row[0] is None:
+            return None
+        return int(row[0])
+
     def load_schema(self, schema: str | None = None) -> Schema:
         result = Schema()
         db_row = self.execute("SELECT DATABASE()").fetchone()

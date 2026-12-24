@@ -66,9 +66,15 @@ def test_remote_postgres_ui_capabilities_schema_and_diagram(tmp_path: Path) -> N
         assert win.browse_tab.duplicate_button.isHidden()
         assert win.browse_tab.delete_button.isHidden()
 
-        # Execute SQL runs cleanly without SQLite progress handler AttributeError
+        # Execute SQL runs asynchronously on remote worker without blocking
         win.sql_tab.current_editor().setPlainText("INSERT INTO t VALUES ('hello');")
         win.sql_tab.execute_all()
+        import time as _time
+        deadline = _time.monotonic() + 3.0
+        while win.sql_tab.is_running and _time.monotonic() < deadline:
+            app.processEvents()
+            _time.sleep(0.01)
+        assert not win.sql_tab.is_running
         assert win.ctx.db.has_unsaved_changes
         assert win.actions["write"].isEnabled()
         assert win.actions["revert"].isEnabled()

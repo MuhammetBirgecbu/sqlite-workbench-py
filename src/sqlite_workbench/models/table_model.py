@@ -53,6 +53,7 @@ class TableModel(QAbstractTableModel):
         self._rows: list[list[Any]] = []
         self._keys: list[tuple[Any, ...]] = []
         self._total = 0
+        self.total_is_estimated = False
 
     def _quote(self, name: str) -> str:
         return self.db.dialect.quote_identifier(name)
@@ -89,11 +90,19 @@ class TableModel(QAbstractTableModel):
         """Re-read the row count and the first chunk (after filters, sorting or edits)."""
         self.beginResetModel()
         self._rows, self._keys, self._total = [], [], 0
+        self.total_is_estimated = False
         if self.table:
             try:
                 where, params = self._where()
-                self._total = int(self.db.query_value(
-                    f"SELECT count(*) FROM {self._quote(self.table)}{where}", params) or 0)
+                estimate = None
+                if not where and hasattr(self.db, "estimate_row_count"):
+                    estimate = self.db.estimate_row_count(self.table)
+                if estimate is not None and estimate >= 1000:
+                    self._total = estimate
+                    self.total_is_estimated = True
+                else:
+                    self._total = int(self.db.query_value(
+                        f"SELECT count(*) FROM {self._quote(self.table)}{where}", params) or 0)
                 self._fetch(self.CHUNK_SIZE)
             except DatabaseError as exc:
                 self._total = 0

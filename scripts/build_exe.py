@@ -42,6 +42,35 @@ def windows_build_path() -> str:
     return os.pathsep.join(map(str, paths))
 
 
+def pyinstaller_args(output: Path, work: Path) -> list[str]:
+    """Return the PyInstaller command-line arguments for building SQLite Workbench."""
+    resources = SRC / "sqlite_workbench" / "resources"
+    separator = os.pathsep  # ";" on Windows, ":" elsewhere
+    return [
+        str(SRC / "sqlite_workbench" / "__main__.py"),
+        "--name", APP_NAME,
+        "--onedir",
+        "--noupx",
+        "--windowed",
+        "--noconfirm",
+        "--clean",
+        "--paths", str(SRC),
+        "--add-data", f"{resources}{separator}sqlite_workbench/resources",
+        "--distpath", str(output),
+        "--workpath", str(work),
+        "--specpath", str(work),
+        # Remote SQL drivers and OS keyring backends.
+        "--collect-binaries", "psycopg_binary",
+        "--hidden-import", "psycopg_binary",
+        "--collect-submodules", "keyring.backends",
+        "--hidden-import", "win32ctypes.core",
+        # Only the Qt parts we use; keeps the folder smaller.
+        "--exclude-module", "tkinter",
+        "--exclude-module", "PySide6.QtWebEngineCore",
+        "--exclude-module", "PySide6.Qt3DCore",
+    ]
+
+
 def main() -> int:
     """Run PyInstaller and print where the application was written."""
     if os.name == "nt":
@@ -56,27 +85,7 @@ def main() -> int:
 
     output = next_output_dir(ROOT / "dist" / f"{APP_NAME}-{__version__}")
     work = ROOT / "build" / "pyinstaller"
-    resources = SRC / "sqlite_workbench" / "resources"
-    separator = os.pathsep  # ";" on Windows, ":" elsewhere
-    args = [
-        str(SRC / "sqlite_workbench" / "__main__.py"),
-        "--name", APP_NAME,
-        "--onedir",
-        "--noupx",
-        "--windowed",
-        "--noconfirm",
-        "--clean",
-        "--paths", str(SRC),
-        "--add-data", f"{resources}{separator}sqlite_workbench/resources",
-        "--distpath", str(output),
-        "--workpath", str(work),
-        "--specpath", str(work),
-        # Only the Qt parts we use; keeps the folder smaller.
-        "--exclude-module", "tkinter",
-        "--exclude-module", "PySide6.QtWebEngineCore",
-        "--exclude-module", "PySide6.Qt3DCore",
-    ]
-    pyinstaller.run(args)
+    pyinstaller.run(pyinstaller_args(output, work))
     executable = output / APP_NAME / (APP_NAME + (".exe" if os.name == "nt" else ""))
     print(f"\nBuild finished: {executable}")
     return 0

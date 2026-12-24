@@ -49,6 +49,7 @@ class SqlTab(QWidget):
         self.ctx = ctx
         self.result_model = ResultModel()
         self._untitled = 0
+        self._remote_running = False
         self._build_ui()
         self.new_tab()
         ctx.schema_changed.connect(self._update_completion)
@@ -334,10 +335,15 @@ class SqlTab(QWidget):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         self.messages.clear()
+        editor.clear_error()
+
+        if isinstance(self.ctx.db, RemoteDatabase):
+            self._run_remote_async(editor, statements)
+            return
+
         last_rows: StatementResult | None = None
         schema_changed = data_changed = False
         total_ms = 0.0
-        editor.clear_error()
         attempted = 0
         progress = QProgressDialog(ui_text("Executing SQL…"), ui_text("Stop"), 0, 0, self)
         progress.setWindowModality(Qt.WindowModality.ApplicationModal)
@@ -381,6 +387,16 @@ class SqlTab(QWidget):
                 sqlite_conn.set_progress_handler(None, 0)
             progress.close()
             progress.deleteLater()
+        self._apply_run_results(last_rows, attempted, total_ms, schema_changed, data_changed)
+
+    def _apply_run_results(
+        self,
+        last_rows: StatementResult | None,
+        attempted: int,
+        total_ms: float,
+        schema_changed: bool,
+        data_changed: bool,
+    ) -> None:
         # Show rows in the order the query returned them until a header is clicked.
         self.result_view.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         if last_rows is not None:
@@ -393,6 +409,63 @@ class SqlTab(QWidget):
             self.ctx.refresh_schema()
         elif data_changed:
             self.ctx.data_changed.emit()
+
+    @property
+    def is_running(self) -> bool:
+        """True while an asynchronous remote SQL execution is in progress."""
+        return self._remote_running
+
+    def _run_remote_async(self, editor: SqlEditor, statements: list[Statement]) -> None:
+        if self._remote_running:
+            return
+        self._remote_running = True
+        self.execute_all_action.setEnabled(False)
+        self.execute_line_action.setEnabled(False)
+        remote_db = self.ctx.remote_db
+        progress = QProgressDialog(ui_text("Executing SQL…"), ui_text("Stop"), 0, 0, self)
+        progress.setWindowModality(Qt.WindowModality.NonModal)
+        progress.setMinimumDuration(300)
+        progress.canceled.connect(remote_db.cancel)
+
+        def _work() -> tuple[list[StatementResult], StatementResult | None, float, bool, bool]:
+            results: list[StatementResult] = []
+            last_rows: StatementResult | None = None
+            schema_changed = data_changed = False
+            total_ms = 0.0
+            for statement in statements:
+                res = execute_statement(remote_db, statement, max_rows=10000)
+                results.append(res)
+                total_ms += res.elapsed_ms
+                keyword = first_keyword(statement.text)
+                if res.ok:
+                    schema_changed |= keyword in _SCHEMA_KEYWORDS
+                    data_changed |= keyword not in _READ_KEYWORDS
+                    if res.returns_rows:
+                        last_rows = res
+                else:
+                    break
+            return results, last_rows, total_ms, schema_changed, data_changed
+
+        def _cleanup() -> None:
+            self._remote_running = False
+            progress.close()
+            progress.deleteLater()
+            self._update_actions()
+
+        def _done(payload: tuple[list[StatementResult], StatementResult | None, float, bool, bool]) -> None:
+            results, last_rows, total_ms, schema_changed, data_changed = payload
+            _cleanup()
+            for res in results:
+                self._log_result(res)
+                if not res.ok:
+                    editor.highlight_error(res.statement.start, res.statement.end)
+            self._apply_run_results(last_rows, len(results), total_ms, schema_changed, data_changed)
+
+        def _fail(message: str) -> None:
+            _cleanup()
+            self.messages.appendPlainText(f"Error: {message}")
+
+        self.ctx.worker.submit(_work, on_done=_done, on_error=_fail)
 
     def _log_result(self, result: StatementResult) -> None:
         sql = " ".join(result.statement.text.split())
