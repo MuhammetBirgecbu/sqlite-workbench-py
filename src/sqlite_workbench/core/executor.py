@@ -8,7 +8,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlite_workbench.core.database import SOURCE_USER, Database, DatabaseError
+from sqlite_workbench.core.connection import DatabaseLike
+from sqlite_workbench.core.database import SOURCE_USER, DatabaseError
 from sqlite_workbench.core.sqlutils import Statement, split_statements
 
 
@@ -46,7 +47,7 @@ class StatementResult:
         return f"Execution finished without errors. Took {self.elapsed_ms:.0f} ms"
 
 
-def execute_statement(db: Database, statement: Statement, max_rows: int | None = None) -> StatementResult:
+def execute_statement(db: DatabaseLike, statement: Statement, max_rows: int | None = None) -> StatementResult:
     """Execute a single statement, catching SQL errors into the result."""
     result = StatementResult(statement)
     start = time.perf_counter()
@@ -67,7 +68,7 @@ def execute_statement(db: Database, statement: Statement, max_rows: int | None =
     return result
 
 
-def execute_script(db: Database, script: str, stop_on_error: bool = True) -> Iterator[StatementResult]:
+def execute_script(db: DatabaseLike, script: str, stop_on_error: bool = True) -> Iterator[StatementResult]:
     """Execute every statement of ``script`` in order, yielding one result per statement."""
     for statement in split_statements(script):
         result = execute_statement(db, statement)

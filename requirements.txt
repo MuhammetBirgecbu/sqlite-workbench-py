@@ -1,2 +1,8 @@
 PySide6>=6.6
 matplotlib>=3.8
+google-auth-oauthlib>=1.2,<2
+keyring>=25,<27
+requests>=2.32,<3
+
+psycopg[binary]>=3.2
+PyMySQL[rsa]>=1.1

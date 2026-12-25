@@ -8,7 +8,8 @@ QTabBar::tab:hover, QToolButton:hover, QPushButton:hover { background: #d9f4f2; 
 QMenuBar, QMenu, QToolBar, QStatusBar { background: #ffffff; color: #1d344d; }
 QMenuBar::item { padding: 5px 9px; }
 QToolBar { spacing: 3px; padding: 4px; border: none; border-bottom: 1px solid #d6e0eb; }
-QToolButton { border: none; border-radius: 5px; padding: 5px; }
+QToolButton { border: 1px solid transparent; border-radius: 5px; padding: 5px; }
+QToolButton:checked { background: #d9f4f2; color: #086b6e; border: 1px solid #086b6e; font-weight: 600; }
 QPushButton { background: #ffffff; color: #1d344d; padding: 5px 9px; border: 1px solid #d6e0eb; border-radius: 5px; }
 QPushButton:default, QPushButton#primary { background: #087a74; color: white; border-color: #087a74; }
 QPushButton:disabled, QToolButton:disabled { color: #627996; }
@@ -27,3 +28,5 @@ QDockWidget::title { background: #ffffff; color: #1d344d; padding: 6px; font-wei
 QStatusBar QLabel { padding: 3px 8px; color: #627996; }
 QMenu::item:selected, QMenuBar::item:selected { background: #d9f4f2; color: #086b6e; }
 QToolTip { background: #ffffff; color: #1d344d; border: 1px solid #d6e0eb; }
+QPushButton#cloudAccount { background: #087a74; color: white; border: none; border-radius: 5px; padding: 4px 13px; font-weight: bold; }
+QPushButton#cloudAccount:hover { background: #06645f; }

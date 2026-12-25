@@ -30,3 +30,27 @@ def test_invalid_project_file(tmp_path: Path) -> None:
     path.write_text("[1, 2, 3]", encoding="utf-8")
     with pytest.raises(ValueError):
         load_project(path)
+
+
+def test_remote_project_v2_round_trip_without_secrets(tmp_path: Path) -> None:
+    project = Project(
+        database=None,
+        read_only=True,
+        browse_table="orders",
+        current_tab=0,
+        sql_tabs=[{"title": "Summary", "text": "SELECT count(*) FROM orders;", "path": None}],
+        connection={"profile_id": "abc123", "name": "Orders PG", "kind": "postgresql"},
+    )
+    path = tmp_path / "orders.swproj"
+    save_project(project, path)
+    raw = path.read_text(encoding="utf-8")
+    assert '"version": 2' in raw
+    assert '"database": null' in raw
+    assert "password" not in raw.lower()
+
+    loaded = load_project(path)
+    assert loaded.database is None
+    assert loaded.connection == {"profile_id": "abc123", "name": "Orders PG", "kind": "postgresql"}
+    assert loaded.read_only is True
+    assert loaded.browse_table == "orders"
+    assert loaded.sql_tabs[0]["title"] == "Summary"

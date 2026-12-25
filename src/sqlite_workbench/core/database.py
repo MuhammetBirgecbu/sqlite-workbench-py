@@ -12,9 +12,14 @@ import sqlite3
 import time
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from sqlite_workbench.core.connection import SQLITE_CAPS, Capabilities
+from sqlite_workbench.core.dialects import SQLITE_DIALECT, Dialect
 from sqlite_workbench.core.sqlutils import first_keyword, tokenize
+
+if TYPE_CHECKING:
+    from sqlite_workbench.core.schema import Schema
 
 LogListener = Callable[[str, str], None]
 """Callback ``(sql, source)`` where source is :data:`SOURCE_APP` or :data:`SOURCE_USER`."""
@@ -93,6 +98,8 @@ class Database:
         self._conn: sqlite3.Connection | None = None
         self.path: Path | None = None
         self.read_only: bool = False
+        self.dialect: Dialect = SQLITE_DIALECT
+        self.capabilities: Capabilities = SQLITE_CAPS
         self._log_listeners: list[LogListener] = []
         self._change_listeners: list[Callable[[], None]] = []
         self._restore_foreign_keys = False
@@ -102,6 +109,19 @@ class Database:
     def is_open(self) -> bool:
         """True while a database file is open."""
         return self._conn is not None
+
+    @property
+    def display_name(self) -> str:
+        """Human-readable label for the open database (path, ``:memory:``, or empty)."""
+        if not self.is_open:
+            return ""
+        return str(self.path) if self.path is not None else ":memory:"
+
+    def load_schema(self) -> Schema:
+        """Read all tables, views, indexes, and triggers of this SQLite database."""
+        from sqlite_workbench.core.schema import load_schema
+
+        return load_schema(self)
 
     @property
     def connection(self) -> sqlite3.Connection:

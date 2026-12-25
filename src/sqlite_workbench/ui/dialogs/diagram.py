@@ -99,7 +99,7 @@ class Diagram(QDialog):
         self.scene.setBackgroundBrush(QColor("#101b2a" if dark else "#eef4fa"))
         self.nodes, self.edges = {}, []
         tables = ctx.schema.tables if ctx.schema else []
-        links = {t.name.lower(): foreign_keys(ctx.db, t.name) for t in tables}
+        links = {t.name.lower(): list(t.foreign_keys) for t in tables}
         levels = {}
         # Leave cycles in one column instead of recursively following them forever.
         for _ in tables:
@@ -126,7 +126,15 @@ class Diagram(QDialog):
                 parent_node = self.nodes.get(key.table.lower())
                 if parent_node is None:
                     continue
-                targets = key.to_columns if all(key.to_columns) else primary_key_columns(ctx.db, key.table)
+                if all(key.to_columns):
+                    targets = key.to_columns
+                else:
+                    ref_obj = ctx.schema.find(key.table) if ctx.schema else None
+                    targets = (
+                        [c.name for c in sorted((c for c in ref_obj.columns if c.pk > 0), key=lambda c: c.pk)]
+                        if ref_obj is not None
+                        else primary_key_columns(ctx.db, key.table)
+                    )
                 for source, target in zip(key.from_columns, targets):
                     edge = Relation(self.nodes[name], source, parent_node, target)
                     self.edges.append(edge)

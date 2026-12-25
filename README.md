@@ -2,7 +2,7 @@
 
 # SQLite Workbench
 
-**[Windows için indir · 0.3.3 ZIP](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases/download/v0.3.3/SQLiteWorkbench-0.3.3-Windows.zip)** · [Windows sürümleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases) · [Tema](#tema)
+**[Windows için indir · 0.4.0 ZIP](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases/download/v0.4.0/SQLiteWorkbench-0.4.0-Windows.zip)** · [Windows sürümleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases) · [Tema](#tema)
 
 [![Windows ve Linux testleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml) · [MIT lisansı](LICENSE) · [Örnek sorgular](examples/sunum.sql)
 
@@ -12,11 +12,20 @@ SQLite Workbench, SQLite dosyalarını açmak, tablo tasarlamak ve kayıtları d
 
 ![Koyu temada SQL sorgusu ve aylık gelir grafiği](docs/screenshots/sql.png)
 
+## 0.4.0 · Google Drive ve Gmail
+
+[Google ile giriş ve ekip kurulumu](docs/google-drive.md) · Drive ve Gmail yedekleri yalnızca yerel SQLite dosyalarında kullanılabilir. Google hesabıyla gerçek aktarım için masaüstü OAuth istemcisi gerekir.
+
+- Yedekleme isteğe bağlıdır. Sağ üstte Google hesabınızı bağlayın. Açık veritabanında e-posta adresinize tıklayıp **15 dakika**, **30 dakika** veya **1 saat** seçin. Aralığı değiştirdikten sonra **Kaydet** düğmesine basın.
+- Drive son kaydedilmiş veritabanını ZIP olarak günceller. Bekleyen değişiklikler için önce uygulama içinde karar verin. Yeni bir dosya açtığınızda o dosyanın kendi ayarı geçerlidir.
+- Gmail gönderim iznini ve çıkış seçeneğini açarsanız normal kapanışta önce kaydetme uyarıları görünür. Son adımda kendi adresinize ZIP ve süre özeti göndermeyi onaylayabilir, göndermeden çıkabilir veya kapanışı iptal edebilirsiniz.
+- Uygulama verileri doğrudan Google’a gönderir. Üçüncü bir sunucuya ihtiyaç yoktur. Geliştirici istemci dosyası, kullanıcı belirteçleri ve kişisel veritabanları dağıtım arşivine dahil edilmez.
+
 ## Kurulum
 
 ### Windows paketi
 
-1. Sürümler sayfasında `SQLiteWorkbench-0.3.3-Windows.zip` dosyasını seçin veya size verilen 0.3.3 ZIP paketini kullanın. GitHub’daki **Code → Download ZIP** seçeneği yalnızca kaynak kodunu indirir.
+1. Sürümler sayfasında `SQLiteWorkbench-0.4.0-Windows.zip` dosyasını seçin veya size verilen 0.4.0 ZIP paketini kullanın. GitHub’daki **Code → Download ZIP** seçeneği yalnızca kaynak kodunu indirir.
 2. ZIP dosyasına sağ tıklayıp **Tümünü ayıkla** seçeneğini kullanın. Python kurmanız gerekmez.
 3. Çıkan `SQLiteWorkbench` klasöründe `SQLiteWorkbench.exe` dosyasına çift tıklayın. `_internal` klasörünü EXE ile birlikte tutun.
 4. **Proje aç** ile `Kitapci.swproj` dosyasını seçin. İlk sekmede **F5** ile aylık gelir grafiğini oluşturun. Bu proje örneği salt okunur açar.
@@ -104,6 +113,32 @@ Windows uygulaması, pencere ve başlangıç ekranı artık aynı logoyu kullan�
 - Mirza German’ın [performans katkısı](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/pull/1) büyük tabloları parçalar halinde okumayı ve JSON dosyasına satır satır yazmayı iyileştirdi. Anahtar değiştiğinde sayfalama yenilenir.
 - SQL sonuçlarında BLOB değerleri CSV’ye onaltılık metin, JSON’a Base64 olarak yazılır. NULL, JSON’da `null`, CSV’de boş alan olur. CSV’de boş metin ile NULL ayrımı kaybolabilir.
 
+## Uzak Veritabanları (PostgreSQL, MySQL, MariaDB)
+
+`0.4.0` ile SQLite dosyalarının yanında **PostgreSQL**, **MySQL** ve **MariaDB** sunucularına da bağlanabilirsiniz.
+
+1. Üst araç çubuğundan **Veritabanına bağlan…** (veya **Dosya → Veritabanına bağlan…**, `Ctrl+Shift+N`) penceresini açın.
+2. Motor kartını seçin (**SQLite**, **PostgreSQL**, **MySQL**, **MariaDB**).
+3. **Sunucu (Host)** veya **URL** (`postgresql://kullanici:sifre@host:5432/veritabani`) modunu kullanın.
+4. **Bağlantıyı test et** ile bağlantıyı arka planda doğrulayın, isterseniz **Kaydet** ile profili saklayın ve **Bağlan**'a basın.
+
+### Uzak Bağlantılarda Neler Var?
+- **Şifre güvenliği:** Şifreler `keyring` üzerinden işletim sistemi şifre kasasında saklanır; düz metin `.ini` veya `.swproj` (v2) dosyalarına yazılmaz.
+- **Şema ağacı ve PostgreSQL şema seçici:** Tablo, view, indeks, trigger ve yabancı anahtarlar (`pg_catalog` / `information_schema`) okunur; ER diyagramı uzak bağlantıda da çalışır.
+- **Verilere göz at (salt okunur):** Filtre, arama, sıralama ve büyük tablolarda hızlı tahmini satır sayısı (`~satır`).
+- **SQL çalıştır (asenkron):** Uzun sorgular arayüzü dondurmaz, **Durdur** butonu sorguyu sunucuda iptal eder. PostgreSQL'de otomatik `SAVEPOINT` ile hatalı komut önceki değişiklikleri bozmaz; MySQL/MariaDB'de bekleyen değişiklik varken DDL onayı sorulur.
+- **Dışa aktarma:** CSV ve JSON aktarımı desteklenir.
+- **SQLite'a özel özellikler:** Uzak bağlantılarda *Veritabanı ayarları (Pragmas)* sekmesi, tablo tasarımı, `VACUUM` ve SQL dump araçları gizlenir.
+
+### Docker ile Canlı Uzak Testler
+```powershell
+docker compose -f docker/compose.test.yml up -d
+$env:SW_TEST_PG_DSN="postgresql://sw_user:sw_password@localhost:5432/sw_test"
+$env:SW_TEST_MYSQL_DSN="mysql://sw_user:sw_password@localhost:3306/sw_test"
+$env:SW_TEST_MARIADB_DSN="mysql://sw_user:sw_password@localhost:3307/sw_test"
+python -m pytest -m remote -v
+```
+
 ## Kullanım sınırları ve veri güvenliği
 
 - **Dosya → Veritabanını yedekle** seçeneği bekleyen değişiklikler kapandıktan sonra yeni bir dosya oluşturur. Mevcut dosyanın üzerine yazmaz.
@@ -111,13 +146,14 @@ Windows uygulaması, pencere ve başlangıç ekranı artık aynı logoyu kullan�
 - Başlıklı CSV verilerini mevcut tabloya eklerken yazılabilir sütun adları eşleşmelidir. Başlıksız dosyalarda sıra önemlidir. Excel için UTF-8 BOM, gerektiğinde CP1254 seçilebilir.
 - Veri tablosu satırları 1.000’lik gruplarla yükler. SQL sonuçlarında ilk 10.000 satır görünür. Sonuçların dışa aktarımı da bu satırlarla sınırlıdır. Tüm tablo için Dosya menüsünden dışa aktarın.
 - Yeni kayıt formu tek sütunlu yabancı anahtar için ilk 500 seçeneği gösterir. Daha sonraki anahtarları elle yazabilirsiniz. Zorunlu alanlar yıldızlıdır.
-- Şifreli veritabanları ve uzak sunucular desteklenmez. Bazı ayrıntılı uyarılar ve SQLite hata metinleri İngilizce kalabilir.
+- Şifreli SQLite veritabanları ve SSH tüneli desteklenmez. Uzak bağlantılarda *Verilere göz at* salt okunurdur. Bazı ayrıntılı uyarılar ve veritabanı hata metinleri İngilizce kalabilir.
 
 ## Kısayollar
 
 | Kısayol | İşlev |
 |---|---|
 | Ctrl+N / Ctrl+O / Ctrl+Shift+O | Oluştur, aç veya salt okunur aç |
+| Ctrl+Shift+N | Veritabanına bağlan (SQLite / PostgreSQL / MySQL / MariaDB) |
 | Ctrl+S / Ctrl+W | Değişiklikleri kaydet veya veritabanını kapat |
 | Ctrl+Shift+D | İlişki diyagramı |
 | Alt+1 … Alt+4 | Ana sekmeler arasında geçiş |
