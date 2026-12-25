@@ -8,7 +8,8 @@ QTabBar::tab:hover, QToolButton:hover, QPushButton:hover { background: #214651; 
 QMenuBar, QMenu, QToolBar, QStatusBar { background: #192638; color: #e5effb; }
 QMenuBar::item { padding: 5px 9px; }
 QToolBar { spacing: 3px; padding: 4px; border: none; border-bottom: 1px solid #34455c; }
-QToolButton { border: none; border-radius: 5px; padding: 5px; }
+QToolButton { border: 1px solid transparent; border-radius: 5px; padding: 5px; }
+QToolButton:checked { background: #1c3a46; color: #50deca; border: 1px solid #50deca; font-weight: 600; }
 QPushButton { background: #192638; color: #e5effb; padding: 5px 9px; border: 1px solid #34455c; border-radius: 5px; }
 QPushButton:default, QPushButton#primary { background: #087a74; color: white; border-color: #087a74; }
 QPushButton:disabled, QToolButton:disabled { color: #93a9c4; }

@@ -76,6 +76,8 @@ class CloudPanel(QObject):
 
     @property
     def path(self):
+        if self.window.ctx.db is not self.window.ctx.sqlite_db:
+            return None
         path = self.window.ctx.db.path
         return Path(path).resolve() if path else None
 
@@ -241,7 +243,7 @@ class CloudPanel(QObject):
                     action(t("Yedeği yeni dosyaya indir", "Restore into a new file"),
                            lambda: self.restore(file_id))
             else:
-                label(t("Yedeklemeyi ayarlamak için bir veritabanı açın.", "Open a database to configure backups."))
+                label(t("Yedeklemek için yerel bir SQLite dosyası açın.", "Open a local SQLite file for backups."))
             if not self.account.gmail:
                 action(t("Gmail izniyle yeniden bağlan", "Reconnect with Gmail permission"), lambda: self.login(True))
             action(t("Drive’ı aç", "Open Drive"),

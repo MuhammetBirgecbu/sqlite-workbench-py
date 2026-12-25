@@ -78,16 +78,16 @@ class PragmasTab(QWidget):
         return combo
 
     def _on_state_changed(self) -> None:
-        is_open = self.ctx.db.is_open
-        self.setEnabled(is_open)
-        if is_open and not self._loaded:
+        enabled = self.ctx.db.is_open and self.ctx.db.capabilities.pragmas
+        self.setEnabled(enabled)
+        if enabled and not self._loaded:
             self.load()
-        if not is_open:
+        if not enabled:
             self._loaded = {}
 
     def load(self) -> None:
         """Read all PRAGMA values from the database into the form."""
-        if not self.ctx.db.is_open:
+        if not self.ctx.db.is_open or not self.ctx.db.capabilities.pragmas:
             return
         self._loaded = pragmas.read_all(self.ctx.db)
         for spec in PRAGMAS:

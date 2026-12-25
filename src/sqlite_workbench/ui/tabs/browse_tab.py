@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu, QLineEdit,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QSpinBox,
     QStyle,
@@ -70,13 +71,40 @@ class BrowseTab(QWidget):
         self.model = TableModel(ctx.db)
         self._build_ui()
         self.view.viewport().installEventFilter(self)
+        self._pending_fit = False
         self.model.error.connect(self._show_error)
         self.model.modified.connect(self._update_status)
-        self.model.modelReset.connect(self._update_status)
+        self.model.modelReset.connect(self._on_model_reset)
         self.model.rowsInserted.connect(self._update_status)
+        self.model.loading_changed.connect(self._set_loading)
         ctx.schema_changed.connect(self._refresh_table_list)
         ctx.data_changed.connect(self.reload)
         ctx.state_changed.connect(self._update_buttons)
+        ctx.connection_changed.connect(self._on_connection_changed)
+
+    def _on_connection_changed(self) -> None:
+        self.model.db = self.ctx.db
+        self.model.set_async_submit(self.ctx.worker.submit if self.ctx.is_remote else None)
+        self._set_loading(False)
+        self._update_buttons()
+
+    def _set_loading(self, loading: bool) -> None:
+        self.loading_bar.setVisible(loading)
+        self.loading_label.setVisible(loading)
+
+    def _on_model_reset(self) -> None:
+        if self._pending_fit and self.model.columnCount() > 0:
+            self._pending_fit = False
+            self._fit_columns()
+        self._update_status()
+
+    def _fit_columns(self) -> None:
+        self.view.resizeColumnsToContents()
+        for column in range(self.model.columnCount()):
+            if self.view.columnWidth(column) > 300:
+                self.view.setColumnWidth(column, 300)
+            if self.view.columnWidth(column) < 70:
+                self.view.setColumnWidth(column, 70)
 
     # ------------------------------------------------------------- UI
     def _build_ui(self) -> None:
@@ -169,16 +197,28 @@ class BrowseTab(QWidget):
         last.setToolTip("Scroll to the end")
         last.clicked.connect(lambda: self.go_to_row(self.model.total_rows))
 
+        self.loading_bar = QProgressBar()
+        self.loading_bar.setRange(0, 0)
+        self.loading_bar.setFixedHeight(4)
+        self.loading_bar.setTextVisible(False)
+        self.loading_bar.setVisible(False)
+
+        self.loading_label = QLabel(ui_text("Loading…"))
+        self.loading_label.setVisible(False)
+
         bottom = QHBoxLayout()
         bottom.addWidget(first)
         bottom.addWidget(self.status_label)
         bottom.addWidget(last)
+        bottom.addSpacing(8)
+        bottom.addWidget(self.loading_label)
         bottom.addStretch()
         bottom.addWidget(go_button)
         bottom.addWidget(self.goto_spin)
 
         layout = QVBoxLayout(self)
         layout.addLayout(top)
+        layout.addWidget(self.loading_bar)
         layout.addWidget(self.view)
         layout.addLayout(bottom)
         self._update_buttons()
@@ -214,16 +254,19 @@ class BrowseTab(QWidget):
         self._set_table(self.table_combo.currentText() or None)
 
     def _set_table(self, name: str | None) -> None:
+        self.search.blockSignals(True)
         self.search.clear()
-        self.model.set_table(name if self.ctx.db.is_open else None)
+        self.search.blockSignals(False)
+        self.model.search = ""
+        obj = self.ctx.schema.find(name) if (name and self.ctx.schema is not None) else None
+        columns = list(obj.columns) if obj is not None else None
+        self._pending_fit = True
+        self.model.set_table(name if self.ctx.db.is_open else None, columns=columns)
         self.header.set_column_count(self.model.columnCount())
         self.header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
-        self.view.resizeColumnsToContents()
-        for column in range(self.model.columnCount()):
-            if self.view.columnWidth(column) > 300:
-                self.view.setColumnWidth(column, 300)
-            if self.view.columnWidth(column) < 70:
-                self.view.setColumnWidth(column, 70)
+        if not self.ctx.is_remote:
+            self._fit_columns()
+            self._pending_fit = False
         self._update_buttons()
         self._update_status()
 
@@ -245,8 +288,10 @@ class BrowseTab(QWidget):
 
     # ------------------------------------------------------------ status
     def _update_buttons(self) -> None:
+        show_edit_buttons = not self.ctx.db.is_open or self.ctx.db.capabilities.edit_rows
         editable = self.model.editable and self.ctx.db.is_open
         for button in (self.add_button, self.duplicate_button, self.delete_button):
+            button.setVisible(show_edit_buttons)
             button.setEnabled(editable)
         if not self.ctx.db.is_open:
             self.table_combo.clear()
@@ -267,7 +312,8 @@ class BrowseTab(QWidget):
             last = (last_row + 1) if last_row >= 0 else self.model.rowCount()
             if self.model.rowCount() and self.view.rowViewportPosition(self.model.rowCount()-1) < self.view.viewport().height():
                 last = self.model.rowCount()
-            self.status_label.setText(f"{max(first, 1)}–{last} / {total}")
+            prefix = "~" if self.model.total_is_estimated else ""
+            self.status_label.setText(f"{max(first, 1)}–{last} / {prefix}{total}")
         self.goto_spin.setMaximum(max(total, 1))
 
     def _show_error(self, message: str) -> None:

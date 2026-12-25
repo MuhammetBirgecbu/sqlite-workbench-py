@@ -6,13 +6,17 @@ from contextlib import contextmanager
 from tempfile import NamedTemporaryFile
 import base64
 import csv
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 import json
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
+from uuid import UUID
 
+from sqlite_workbench.core.connection import DatabaseLike
 from sqlite_workbench.core.database import Database
 from sqlite_workbench.core.schema import foreign_keys, table_columns, table_names
 from sqlite_workbench.core.sqlutils import quote_identifier, quote_literal
@@ -29,10 +33,10 @@ class CsvExportOptions:
     encoding: str = "utf-8"
 
 
-def iter_rows(db: Database, table: str, batch_size: int = 1000) -> tuple[list[str], Iterator[tuple[Any, ...]]]:
+def iter_rows(db: DatabaseLike, table: str, batch_size: int = 1000) -> tuple[list[str], Iterator[tuple[Any, ...]]]:
     """Return the column names of ``table`` and an iterator over all of its rows."""
-    cursor = db.execute(f"SELECT * FROM {quote_identifier(table)}")
-    columns = [d[0] for d in cursor.description]
+    cursor = db.execute(f"SELECT * FROM {db.dialect.quote_identifier(table)}")
+    columns = [d[0] for d in (cursor.description or ())]
 
     def generate() -> Iterator[tuple[Any, ...]]:
         while True:
@@ -63,8 +67,18 @@ def atomic_text(path, encoding="utf-8", newline=None):
 def _csv_value(value: Any) -> Any:
     if value is None:
         return ""
-    if isinstance(value, bytes):
-        return value.hex()
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value).hex()
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ")
+    if isinstance(value, (date, time)):
+        return value.isoformat()
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, (Decimal, UUID, timedelta)):
+        return str(value)
     return value
 
 
@@ -83,7 +97,7 @@ def write_csv(handle: TextIO, columns: list[str], rows: Iterable[tuple[Any, ...]
     return count
 
 
-def export_csv(db: Database, table: str, path: str | Path, options: CsvExportOptions | None = None) -> int:
+def export_csv(db: DatabaseLike, table: str, path: str | Path, options: CsvExportOptions | None = None) -> int:
     """Export a table or view to a CSV file and return the number of rows written."""
     options = options or CsvExportOptions()
     columns, rows = iter_rows(db, table)
@@ -92,13 +106,19 @@ def export_csv(db: Database, table: str, path: str | Path, options: CsvExportOpt
 
 
 def _json_value(value: Any) -> Any:
-    """BLOBs are not valid JSON, so they are written as base64 text."""
-    if isinstance(value, bytes):
-        return base64.b64encode(value).decode("ascii")
+    """Convert non-JSON-native SQL values (BLOB, Decimal, datetime, UUID, ...) safely."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return base64.b64encode(bytes(value)).decode("ascii")
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ")
+    if isinstance(value, (date, time)):
+        return value.isoformat()
+    if isinstance(value, (Decimal, UUID, timedelta)):
+        return str(value)
     return value
 
 
-def table_to_records(db: Database, table: str) -> list[dict[str, Any]]:
+def table_to_records(db: DatabaseLike, table: str) -> list[dict[str, Any]]:
     """All rows of a table as a list of ``{column: value}`` dictionaries."""
     columns, rows = iter_rows(db, table)
     return [{c: _json_value(v) for c, v in zip(columns, row)} for row in rows]
@@ -106,7 +126,7 @@ def table_to_records(db: Database, table: str) -> list[dict[str, Any]]:
 
 def _write_json_table(
     handle: TextIO,
-    db: Database,
+    db: DatabaseLike,
     table: str,
     indent: int | None = 2,
     depth: int = 0,
@@ -135,7 +155,7 @@ def _write_json_table(
     return count
 
 
-def export_json(db: Database, tables: list[str], path: str | Path, indent: int | None = 2) -> int:
+def export_json(db: DatabaseLike, tables: list[str], path: str | Path, indent: int | None = 2) -> int:
     """Stream tables to JSON.
 
     One table is written as a list of row objects; several tables as an object

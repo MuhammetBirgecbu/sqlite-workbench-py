@@ -32,6 +32,8 @@ dependencies = [
     "google-auth-oauthlib>=1.2,<2",
     "keyring>=25,<27",
     "requests>=2.32,<3",
+    "psycopg[binary]>=3.2",
+    "PyMySQL[rsa]>=1.1",
 ]
 
 [project.optional-dependencies]
@@ -48,8 +50,11 @@ Issues = "https://github.com/MuhammetBirgecbu/sqlite-workbench-py/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-sqlite_workbench = ["resources/*.qss", "resources/*.ico"]
+sqlite_workbench = ["resources/*.qss", "resources/*.ico", "resources/db_icons/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+    "remote: requires a live PostgreSQL or MySQL/MariaDB server",
+]
