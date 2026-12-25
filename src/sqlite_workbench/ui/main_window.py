@@ -43,6 +43,7 @@ from sqlite_workbench.ui.docks.schema_dock import SchemaDock
 from sqlite_workbench.ui.docks.sql_log_dock import SqlLogDock
 from sqlite_workbench.ui.tabs.browse_tab import BrowseTab
 from sqlite_workbench.ui.tabs.pragmas_tab import PragmasTab
+from sqlite_workbench.ui.cloud_panel import CloudPanel
 from sqlite_workbench.ui.tabs.sql_tab import SqlTab
 from sqlite_workbench.ui.tabs.structure_tab import StructureTab
 from sqlite_workbench.utils.project import PROJECT_SUFFIX, Project, load_project, save_project
@@ -78,6 +79,7 @@ class MainWindow(QMainWindow):
             self._create_toolbar()
             self._create_status_bar()
             self._capture_labels()
+        self.cloud = CloudPanel(self)
         self._retranslate()
 
         self.ctx.state_changed.connect(self._update_state)
@@ -386,7 +388,7 @@ class MainWindow(QMainWindow):
         self.ctx.refresh_schema()
 
     # ------------------------------------------------------ open / close
-    def maybe_save(self) -> bool:
+    def maybe_save(self, *, on_exit=False) -> bool:
         """Ask what to do with pending changes. Returns False if the user cancelled."""
         if not self.ctx.db.has_unsaved_changes:
             return True
@@ -400,8 +402,12 @@ class MainWindow(QMainWindow):
         try:
             if answer == QMessageBox.StandardButton.Save:
                 self.ctx.db.commit()
+            elif answer == QMessageBox.StandardButton.Discard:
+                # Keep the transaction alive if the later mail prompt cancels exit.
+                if not on_exit:
+                    self.ctx.db.rollback()
             else:
-                self.ctx.db.rollback()
+                return False
         except DatabaseError as exc:
             self._error(ui_text("Write Changes"), exc)
             return False
@@ -463,6 +469,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _after_open(self, path: str | None) -> None:
+        self.cloud.reset()
         if path:
             self.settings.add_recent_file(path)
         self.sql_tab.result_model.set_result([], [])
@@ -479,6 +486,7 @@ class MainWindow(QMainWindow):
         self.sql_tab.result_model.set_result([], [])
         self.plot_dock.set_model(None)
         self.ctx.db.close()
+        self.cloud.reset()
         self.project_path = None
         self.ctx.refresh_schema()
         return True
@@ -725,6 +733,7 @@ class MainWindow(QMainWindow):
     def _retranslate(self):
         from sqlite_workbench.ui.docks.plot_dock import PLOT_TYPES, ROW_NUMBER
         i18n.configure(QApplication.instance(), self.settings.language)
+        self.cloud.refresh()
         for widget, prop, key in self._labels:
             widget.setProperty(prop, ui_text(key))
         for i, key in enumerate(self._tab_keys):
@@ -808,11 +817,43 @@ class MainWindow(QMainWindow):
         else:
             self.open_database(path)
 
+    def _confirm_editors(self):
+        buttons = QMessageBox.StandardButton
+        dock = self.edit_cell_dock
+        for pending, title, apply in (
+            (lambda: dock.editable and dock._dirty, ui_text("Edit Cell"), dock.apply),
+            (lambda: self.ctx.db.is_open and not self.ctx.db.read_only and self.pragmas_tab.changed_values(),
+             ui_text("Edit Pragmas"), self.pragmas_tab.save),
+        ):
+            if not pending():
+                continue
+            answer = QMessageBox.question(
+                self, title, self.cloud.t("Uygulanmamış düzenlemeler var. Şimdi uygulansın mı?",
+                                          "You have unapplied edits. Apply them now?"),
+                buttons.Save | buttons.Discard | buttons.Cancel, buttons.Cancel)
+            if answer == buttons.Save:
+                apply()
+                if pending():
+                    return False
+            elif answer != buttons.Discard:
+                return False
+        return True
+
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         """Ask about unsaved changes and remember the window layout."""
-        if not self.sql_tab.confirm_sql() or not self.maybe_save():
+        if self.cloud.job:
             event.ignore()
+            self.cloud.status(self.cloud.t("İşlem sürüyor. Tamamlanınca tekrar kapatın.",
+                                           "Operation in progress. Close again once it finishes."))
             return
+        if not self.cloud.exit_ready:
+            if not self._confirm_editors() or not self.sql_tab.confirm_sql() or not self.maybe_save(on_exit=True):
+                event.ignore()
+                return
+            if not self.cloud.confirm_exit():
+                event.ignore()
+                return
+        self.cloud.timer.stop()
         self.settings.save_window_state(self.saveGeometry(), self.saveState())
         self.ctx.db.close()
         event.accept()

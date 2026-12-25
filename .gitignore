@@ -40,3 +40,9 @@ CLAUDE.md
 .claude/
 .claude*
 /demo.db
+
+# Local Google OAuth credentials
+client_secret*.json
+credentials.json
+token.json
+oauth_client.json

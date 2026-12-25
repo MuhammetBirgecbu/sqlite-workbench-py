@@ -303,6 +303,7 @@ TR = {
     "Yes": "Evet",
     "No": "Hayır",
     "OK": "Tamam",
+    "Close": "Kapat",
     "Discard": "Vazgeç"
 }
 

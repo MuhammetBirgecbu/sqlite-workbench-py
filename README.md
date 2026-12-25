@@ -12,6 +12,15 @@ SQLite Workbench, SQLite dosyalarını açmak, tablo tasarlamak ve kayıtları d
 
 ![Koyu temada SQL sorgusu ve aylık gelir grafiği](docs/screenshots/sql.png)
 
+## 0.4.0 önizleme · Google Drive ve Gmail
+
+[Google ile giriş ve ekip kurulumu](docs/google-drive.md) · Yukarıdaki herkese açık 0.3.3 indirmesi önceki sürümdür. 0.4.0 için kaynak kodu veya yerel önizleme paketini kullanın.
+
+- Yedekleme isteğe bağlıdır. Sağ üstte Google hesabınızı bağlayın. Açık veritabanında e-posta adresinize tıklayıp **15 dakika**, **30 dakika** veya **1 saat** seçin. Aralığı değiştirdikten sonra **Kaydet** düğmesine basın.
+- Drive son kaydedilmiş veritabanını ZIP olarak günceller. Bekleyen değişiklikler için önce uygulama içinde karar verin. Yeni bir dosya açtığınızda o dosyanın kendi ayarı geçerlidir.
+- Gmail gönderim iznini ve çıkış seçeneğini açarsanız normal kapanışta önce kaydetme uyarıları görünür. Son adımda kendi adresinize ZIP ve süre özeti göndermeyi onaylayabilir, göndermeden çıkabilir veya kapanışı iptal edebilirsiniz.
+- Uygulama verileri doğrudan Google’a gönderir. Üçüncü bir sunucuya ihtiyaç yoktur. Geliştirici istemci dosyası, kullanıcı belirteçleri ve kişisel veritabanları dağıtım arşivine dahil edilmez.
+
 ## Kurulum
 
 ### Windows paketi

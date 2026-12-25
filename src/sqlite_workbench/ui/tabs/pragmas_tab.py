@@ -161,4 +161,5 @@ class PragmasTab(QWidget):
                     self.ctx.db.execute("VACUUM")
                 except DatabaseError as exc:
                     QMessageBox.warning(self, "VACUUM", str(exc))
-        self.load()
+        if not errors:
+            self.load()

@@ -27,3 +27,5 @@ QDockWidget::title { background: #192638; color: #e5effb; padding: 6px; font-wei
 QStatusBar QLabel { padding: 3px 8px; color: #93a9c4; }
 QMenu::item:selected, QMenuBar::item:selected { background: #214651; color: #50deca; }
 QToolTip { background: #192638; color: #e5effb; border: 1px solid #34455c; }
+QPushButton#cloudAccount { background: #087a74; color: white; border: none; border-radius: 5px; padding: 4px 13px; font-weight: bold; }
+QPushButton#cloudAccount:hover { background: #06645f; }
