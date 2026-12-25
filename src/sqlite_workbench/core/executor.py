@@ -70,7 +70,7 @@ def execute_statement(db: DatabaseLike, statement: Statement, max_rows: int | No
 
 def execute_script(db: DatabaseLike, script: str, stop_on_error: bool = True) -> Iterator[StatementResult]:
     """Execute every statement of ``script`` in order, yielding one result per statement."""
-    for statement in split_statements(script):
+    for statement in split_statements(script, db.dialect.name):
         result = execute_statement(db, statement)
         yield result
         if not result.ok and stop_on_error:

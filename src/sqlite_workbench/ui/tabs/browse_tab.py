@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlite_workbench.utils.i18n import label as ui_text
 
-from PySide6.QtCore import QItemSelectionModel, QModelIndex, QPoint, Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -28,6 +28,13 @@ from sqlite_workbench.models.table_model import TableModel
 from sqlite_workbench.ui.dialogs.record_dialog import RecordDialog
 from sqlite_workbench.ui.context import AppContext
 from sqlite_workbench.ui.filter_header import FilterHeader
+
+
+# Searching every column of a larger (or remote) table on each keystroke makes typing lag.
+INSTANT_SEARCH_ROWS = 20_000
+SEARCH_DELAY_MS = 300
+# Rows measured to choose the column widths; Qt's default of 1000 takes most of the time.
+WIDTH_SAMPLE_ROWS = 100
 
 
 class CellDelegate(QStyledItemDelegate):
@@ -76,6 +83,7 @@ class BrowseTab(QWidget):
         self.model.modified.connect(self._update_status)
         self.model.modelReset.connect(self._on_model_reset)
         self.model.rowsInserted.connect(self._update_status)
+        self.model.total_changed.connect(self._update_status)
         self.model.loading_changed.connect(self._set_loading)
         ctx.schema_changed.connect(self._refresh_table_list)
         ctx.data_changed.connect(self.reload)
@@ -84,7 +92,10 @@ class BrowseTab(QWidget):
 
     def _on_connection_changed(self) -> None:
         self.model.db = self.ctx.db
-        self.model.set_async_submit(self.ctx.worker.submit if self.ctx.is_remote else None)
+        if self.ctx.is_remote:
+            self.model.set_async_submit(self.ctx.worker.submit, self.ctx.run)
+        else:
+            self.model.set_async_submit(None)
         self._set_loading(False)
         self._update_buttons()
 
@@ -144,7 +155,12 @@ class BrowseTab(QWidget):
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText(ui_text("Search all columns"))
-        self.search.textChanged.connect(self.model.search_all)
+        self.search_timer = QTimer(self)
+        self.search_timer.setSingleShot(True)
+        self.search_timer.setInterval(SEARCH_DELAY_MS)
+        self.search_timer.timeout.connect(self._search_now)
+        self.search.textChanged.connect(self._on_search_changed)
+        self.search.returnPressed.connect(self._search_now)
         top.addWidget(self.search, 1)
         top.addWidget(self.add_button)
         top.addWidget(self.duplicate_button)
@@ -153,6 +169,7 @@ class BrowseTab(QWidget):
         self.view = QTableView()
         self.view.setItemDelegate(CellDelegate(self.view))
         self.header = FilterHeader(self.view)
+        self.header.setResizeContentsPrecision(WIDTH_SAMPLE_ROWS)
         self.view.setHorizontalHeader(self.header)
         self.view.setModel(self.model)
         self.view.setSortingEnabled(True)
@@ -253,18 +270,33 @@ class BrowseTab(QWidget):
     def _on_table_selected(self) -> None:
         self._set_table(self.table_combo.currentText() or None)
 
-    def _set_table(self, name: str | None) -> None:
+    def _clear_search(self) -> None:
+        self.search_timer.stop()
         self.search.blockSignals(True)
         self.search.clear()
         self.search.blockSignals(False)
         self.model.search = ""
+
+    def _on_search_changed(self) -> None:
+        if self.ctx.is_remote or self.model.unfiltered_rows > INSTANT_SEARCH_ROWS:
+            self.search_timer.start()
+        else:
+            self._search_now()
+
+    def _search_now(self) -> None:
+        self.search_timer.stop()
+        if self.search.text() != self.model.search:
+            self.model.search_all(self.search.text())
+
+    def _set_table(self, name: str | None) -> None:
+        self._clear_search()
         obj = self.ctx.schema.find(name) if (name and self.ctx.schema is not None) else None
         columns = list(obj.columns) if obj is not None else None
         self._pending_fit = True
         self.model.set_table(name if self.ctx.db.is_open else None, columns=columns)
         self.header.set_column_count(self.model.columnCount())
         self.header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
-        if not self.ctx.is_remote:
+        if not self.ctx.is_remote and self._pending_fit:
             self._fit_columns()
             self._pending_fit = False
         self._update_buttons()
@@ -276,8 +308,8 @@ class BrowseTab(QWidget):
             self.model.reload()
 
     def clear_filters(self) -> None:
-        """Remove all column filters."""
-        self.search.clear()
+        """Remove the search text and all column filters."""
+        self._clear_search()
         self.header.clear_filters()
         self.model.filters = {}
         self.model.reload()
@@ -325,7 +357,12 @@ class BrowseTab(QWidget):
         if self.model.total_rows == 0:
             return
         row = min(max(row_number, 1), self.model.total_rows) - 1
-        self.model.ensure_loaded(row)
+        self.model.ensure_loaded(row, lambda: self._show_row(row))
+
+    def _show_row(self, row: int) -> None:
+        row = min(row, self.model.rowCount() - 1)  # the table may be shorter than estimated
+        if row < 0:
+            return
         index = self.model.index(row, max(self.view.currentIndex().column(), 0))
         self.view.setCurrentIndex(index)
         self.view.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtCenter)

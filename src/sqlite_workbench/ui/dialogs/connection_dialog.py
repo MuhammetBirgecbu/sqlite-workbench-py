@@ -41,6 +41,8 @@ _ENGINES: tuple[tuple[str, str], ...] = (
     ("mariadb", "MariaDB"),
 )
 _SSL_MODES: tuple[str, ...] = ("disable", "prefer", "require", "verify-full")
+# Administrator names the servers' own installers create; an empty name would mean the Windows user.
+DEFAULT_USERS = {"postgresql": "postgres", "mysql": "root", "mariadb": "root"}
 
 
 class ConnectionDialog(QDialog):
@@ -288,7 +290,7 @@ class ConnectionDialog(QDialog):
         self.host_edit.setText("localhost")
         self.port_spin.setValue(DEFAULT_PORTS.get(self._selected_kind, 5432))
         self.database_edit.clear()
-        self.user_edit.clear()
+        self.user_edit.setText(DEFAULT_USERS.get(self._selected_kind, ""))
         self.password_edit.clear()
         self.url_edit.clear()
         self.ssl_combo.setCurrentText("prefer")
@@ -323,6 +325,8 @@ class ConnectionDialog(QDialog):
             self.schema_edit.setVisible(is_pg)
             if reset_port:
                 self.port_spin.setValue(DEFAULT_PORTS.get(kind, 5432))
+                if self.user_edit.text() in ("", *DEFAULT_USERS.values()):
+                    self.user_edit.setText(DEFAULT_USERS.get(kind, ""))
         self.status_label.setText("")
 
     def _on_connect_by_toggled(self, host_checked: bool) -> None:
@@ -467,7 +471,7 @@ class ConnectionDialog(QDialog):
             self.test_button.setEnabled(self._selected_kind != "sqlite")
             self.status_label.setText(f"{ui_text('Connection failed')}: {msg}")
 
-        self._probe_worker = run_in_thread(self, _probe, on_done=_ok, on_error=_fail)
+        run_in_thread(self, _probe, on_done=_ok, on_error=_fail)
 
     def _on_connect_clicked(self) -> None:
         if self._selected_kind == "sqlite":

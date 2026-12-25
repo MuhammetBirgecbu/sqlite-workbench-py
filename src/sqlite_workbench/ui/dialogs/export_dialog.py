@@ -145,13 +145,16 @@ class ExportDialog(QDialog):
                 path = self._ask_file(f"{tables[0]}.csv", "CSV files (*.csv);;All files (*)")
                 if not path:
                     return ""
-                rows = export_csv(db, tables[0], path, self._csv_options())
+                options = self._csv_options()
+                rows = self.ctx.run(lambda: export_csv(db, tables[0], path, options))
                 return ui_text("Export completed: {} rows written.").format(rows)
             folder = QFileDialog.getExistingDirectory(self, ui_text("Choose a folder for the CSV files"),
                                                       self.ctx.settings.default_directory)
             if not folder:
                 return ""
-            total = sum(export_csv(db, t, Path(folder) / f"{t}.csv", self._csv_options()) for t in tables)
+            options = self._csv_options()
+            total = self.ctx.run(
+                lambda: sum(export_csv(db, t, Path(folder) / f"{t}.csv", options) for t in tables))
             return ui_text("Export completed: {} files, {} rows.").format(len(tables), total)
         if self.fmt == FORMAT_JSON:
             db_path = getattr(db, "path", None)
@@ -159,7 +162,8 @@ class ExportDialog(QDialog):
             path = self._ask_file(f"{name}.json", "JSON files (*.json);;All files (*)")
             if not path:
                 return ""
-            rows = export_json(db, tables, path, indent=2 if self.pretty_check.isChecked() else None)
+            indent = 2 if self.pretty_check.isChecked() else None
+            rows = self.ctx.run(lambda: export_json(db, tables, path, indent=indent))
             return ui_text("Export completed: {} rows written.").format(rows)
         db_path = getattr(db, "path", None)
         name = Path(str(db_path)).stem if db_path else "dump"

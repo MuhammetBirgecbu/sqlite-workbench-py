@@ -16,7 +16,7 @@ from sqlite_workbench.core.database import (
 from sqlite_workbench.core.dialects import POSTGRES_DIALECT, Dialect
 from sqlite_workbench.core.drivers import ConnectParams, Driver, create_driver
 from sqlite_workbench.core.schema import Schema
-from sqlite_workbench.core.sqlutils import first_keyword, tokenize
+from sqlite_workbench.core.sqlutils import remote_words
 
 _READ_ONLY_KEYWORDS = {"SELECT", "EXPLAIN", "VALUES", "SHOW", "DESCRIBE", "DESC"}
 _BEGIN_KEYWORDS = {"BEGIN", "START"}
@@ -25,23 +25,50 @@ _ROLLBACK_KEYWORDS = {"ROLLBACK"}
 _SAVEPOINT_KEYWORDS = {"SAVEPOINT", "RELEASE"}
 _DDL_KEYWORDS = {"CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME"}
 _AUTO_SAVEPOINT = "_sw_auto_sp"
+# Words that may stand between EXPLAIN and the explained statement.
+_EXPLAIN_OPTIONS = {
+    "ANALYZE", "ANALYSE", "VERBOSE", "COSTS", "SETTINGS", "GENERIC_PLAN", "BUFFERS", "SERIALIZE",
+    "WAL", "TIMING", "SUMMARY", "MEMORY", "FORMAT", "TEXT", "XML", "JSON", "YAML", "TREE",
+    "TRADITIONAL", "EXTENDED", "PARTITIONS", "TRUE", "FALSE", "ON", "OFF", "NONE", "BINARY",
+}
 
 
-def is_remote_write_sql(sql: str) -> bool:
-    """Return True if ``sql`` may modify data or schema on a remote SQL server."""
-    keyword = first_keyword(sql)
-    if not keyword:
-        return False
-    if keyword in _READ_ONLY_KEYWORDS:
+def remote_keyword(sql: str, dialect: str) -> str:
+    """First keyword of a remote statement in upper case ('' if there is none)."""
+    return next(remote_words(sql, dialect), "")
+
+
+def is_remote_write_sql(sql: str, dialect: str = "postgresql") -> bool:
+    """Return True if ``sql`` may modify data or schema on a remote SQL server.
+
+    A SELECT that calls a function with side effects cannot be recognized by its text.
+    """
+    keyword = remote_keyword(sql, dialect)
+    if keyword in ("SELECT", "WITH", "EXPLAIN"):
+        return _query_writes(list(remote_words(sql, dialect)), dialect)
+    if not keyword or keyword in _READ_ONLY_KEYWORDS:
         return False
     if keyword in (_BEGIN_KEYWORDS | _COMMIT_KEYWORDS | _ROLLBACK_KEYWORDS | _SAVEPOINT_KEYWORDS):
         return False
-    if keyword == "SET":
-        return False
-    if keyword == "WITH":
-        words = {t.text.upper() for t in tokenize(sql) if t.kind == "word"}
-        return bool(words & {"INSERT", "UPDATE", "DELETE", "MERGE"})
-    return True
+    return keyword != "SET"
+
+
+def _query_writes(words: list[str], dialect: str) -> bool:
+    """Decide for statements that usually only read (SELECT, WITH, EXPLAIN)."""
+    if words[0] == "EXPLAIN":
+        # Plain EXPLAIN only plans; EXPLAIN ANALYZE really runs the statement.
+        start = 1
+        while start < len(words) and words[start] in _EXPLAIN_OPTIONS:
+            start += 1
+        analyzed = bool({"ANALYZE", "ANALYSE"} & set(words[1:start]))
+        return analyzed and start < len(words) and _query_writes(words[start:], dialect)
+    if words[0] not in ("SELECT", "WITH"):
+        return words[0] not in _READ_ONLY_KEYWORDS
+    # PostgreSQL's SELECT INTO creates a table; MySQL's fills variables or writes a file.
+    writing = {"OUTFILE", "DUMPFILE"} if dialect == "mysql" else {"INTO"}
+    if words[0] == "WITH":
+        writing |= {"INSERT", "UPDATE", "DELETE", "MERGE"}
+    return bool(writing & set(words))
 
 
 class RemoteDatabase:
@@ -58,6 +85,7 @@ class RemoteDatabase:
         )
         self.current_schema: str | None = None
         self._in_transaction: bool = False
+        self._server_version: str | None = None
         self._log_listeners: list[LogListener] = []
         self._change_listeners: list[Callable[[], None]] = []
 
@@ -82,15 +110,29 @@ class RemoteDatabase:
     def has_unsaved_changes(self) -> bool:
         return self.is_open and self._in_transaction
 
-    def connect(self, params: ConnectParams, driver: Driver | None = None) -> None:
-        """Open a remote connection (closing any existing one first)."""
-        self.close()
+    @staticmethod
+    def open_driver(params: ConnectParams, driver: Driver | None = None) -> tuple[Driver, str]:
+        """Connect a driver and return it with the server version (safe on any thread)."""
         drv = driver or create_driver(params.kind)
         try:
             drv.connect(params)
+            return drv, drv.server_version()
         except Exception as exc:
+            try:
+                drv.close()
+            except Exception:
+                pass
             raise DatabaseError(f"Could not connect to {params.display_name}: {exc}") from exc
+
+    def connect(self, params: ConnectParams, driver: Driver | None = None) -> None:
+        """Open a remote connection. An existing one is closed only if this succeeds."""
+        self.attach(*self.open_driver(params, driver), params)
+
+    def attach(self, drv: Driver, version: str, params: ConnectParams) -> None:
+        """Use a driver connected by :meth:`open_driver` as the active connection."""
+        self.close()
         self._driver = drv
+        self._server_version = version
         self.params = params
         self.read_only = params.read_only
         self.dialect = drv.dialect
@@ -114,6 +156,7 @@ class RemoteDatabase:
             finally:
                 self._driver = None
                 self.params = None
+                self._server_version = None
                 self._in_transaction = False
                 self.current_schema = None
                 self._notify_change()
@@ -173,10 +216,16 @@ class RemoteDatabase:
 
     # --------------------------------------------------------------- schemas
     def server_version(self) -> str:
-        try:
-            return self.driver.server_version()
-        except Exception as exc:
-            raise DatabaseError(str(exc)) from exc
+        """Server name and version, asked once per connection.
+
+        The status bar shows it after every change, which must never wait for a query.
+        """
+        if self._server_version is None:
+            try:
+                self._server_version = self.driver.server_version()
+            except Exception as exc:
+                raise DatabaseError(str(exc)) from exc
+        return self._server_version
 
     def list_schemas(self) -> list[str]:
         try:
@@ -212,9 +261,9 @@ class RemoteDatabase:
         self, sql: str, params: Sequence[Any] | dict[str, Any] = (), source: str = SOURCE_APP
     ) -> CursorLike:
         drv = self.driver
-        keyword = first_keyword(sql)
+        keyword = remote_keyword(sql, self.dialect.name)
         was_open = self._in_transaction
-        is_write = is_remote_write_sql(sql)
+        is_write = is_remote_write_sql(sql, self.dialect.name)
 
         if self.read_only and (is_write or keyword in (_BEGIN_KEYWORDS | _COMMIT_KEYWORDS)):
             raise ReadOnlyError("The connection is opened in read-only mode.")
@@ -243,8 +292,7 @@ class RemoteDatabase:
 
         if keyword in _ROLLBACK_KEYWORDS:
             self._log(sql, source)
-            words = [t.text.upper() for t in tokenize(sql) if t.kind == "word"]
-            is_to_savepoint = len(words) >= 2 and words[1] == "TO"
+            is_to_savepoint = "TO" in remote_words(sql, self.dialect.name)
             try:
                 cursor = drv.execute(sql, params)
             except Exception as exc:

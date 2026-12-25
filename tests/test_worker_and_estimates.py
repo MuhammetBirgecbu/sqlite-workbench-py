@@ -15,7 +15,7 @@ from sqlite_workbench.core.drivers import ConnectParams
 from sqlite_workbench.core.remote import RemoteDatabase
 from sqlite_workbench.models.table_model import TableModel
 from sqlite_workbench.ui.worker import RemoteWorker
-from test_remote_fake import FakeDriver
+from test_remote_fake import FakeDriver, _FakeCursor
 
 
 class _EstimateFakeDriver(FakeDriver):
@@ -25,6 +25,12 @@ class _EstimateFakeDriver(FakeDriver):
 
     def estimate_row_count(self, table: str, schema: str | None = None) -> int | None:
         return self._estimate
+
+    def execute(self, sql, params=()):
+        cursor = super().execute(sql, params)
+        if "LIMIT %s OFFSET %s" in sql and self._estimate and self._estimate >= 1000:
+            return _FakeCursor(["id", "author_id"], [(i, i) for i in range(params[-2])])
+        return cursor
 
 
 def _pump_until(app: QApplication, predicate, timeout: float = 3.0) -> bool:

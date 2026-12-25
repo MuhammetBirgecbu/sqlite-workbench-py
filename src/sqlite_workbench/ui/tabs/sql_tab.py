@@ -7,6 +7,7 @@ from sqlite_workbench.utils.i18n import label as ui_text
 import csv
 from sqlite_workbench.core.exporters import atomic_text, _csv_value, _json_value
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -29,7 +30,7 @@ from PySide6.QtWidgets import (
 
 from sqlite_workbench.core.database import Database
 from sqlite_workbench.core.executor import StatementResult, execute_statement
-from sqlite_workbench.core.remote import RemoteDatabase
+from sqlite_workbench.core.remote import RemoteDatabase, is_remote_write_sql, remote_keyword
 from sqlite_workbench.core.sqlutils import Statement, first_keyword, split_statements, statement_at
 from sqlite_workbench.models.result_model import ResultModel
 from sqlite_workbench.ui.context import AppContext
@@ -50,7 +51,6 @@ class SqlTab(QWidget):
         self.ctx = ctx
         self.result_model = ResultModel()
         self._untitled = 0
-        self._remote_running = False
         self._build_ui()
         self.new_tab()
         ctx.schema_changed.connect(self._update_completion)
@@ -141,9 +141,9 @@ class SqlTab(QWidget):
         layout.addWidget(splitter)
 
     def _update_actions(self) -> None:
-        is_open = self.ctx.db.is_open
-        self.execute_all_action.setEnabled(is_open)
-        self.execute_line_action.setEnabled(is_open)
+        ready = self.ctx.db.is_open and not self.ctx.sql_running
+        self.execute_all_action.setEnabled(ready)
+        self.execute_line_action.setEnabled(ready)
 
     def _update_completion(self) -> None:
         tables = self.ctx.table_and_view_names()
@@ -311,9 +311,10 @@ class SqlTab(QWidget):
 
     def explain(self) -> None:
         editor = self.current_editor()
-        stmt = statement_at(editor.toPlainText(), editor.textCursor().position())
+        stmt = statement_at(editor.toPlainText(), editor.textCursor().position(), self.ctx.db.dialect.name)
         if stmt:
-            self._run(editor, [Statement("EXPLAIN QUERY PLAN " + stmt.text, stmt.start, stmt.end)])
+            prefix = "EXPLAIN " if isinstance(self.ctx.db, RemoteDatabase) else "EXPLAIN QUERY PLAN "
+            self._run(editor, [Statement(prefix + stmt.text, stmt.start, stmt.end)])
 
     def execute_all(self) -> None:
         """Run the selection, or the whole editor when nothing is selected."""
@@ -324,13 +325,14 @@ class SqlTab(QWidget):
             text = editor.toPlainText()[offset:cursor.selectionEnd()]
         else:
             offset, text = 0, editor.toPlainText()
-        statements = [Statement(s.text, s.start + offset, s.end + offset) for s in split_statements(text)]
+        statements = [Statement(s.text, s.start + offset, s.end + offset)
+                      for s in split_statements(text, self.ctx.db.dialect.name)]
         self._run(editor, statements)
 
     def execute_current(self) -> None:
         """Run only the statement under the cursor (Shift+F5)."""
         editor = self.current_editor()
-        statement = statement_at(editor.toPlainText(), editor.textCursor().position())
+        statement = statement_at(editor.toPlainText(), editor.textCursor().position(), self.ctx.db.dialect.name)
         self._run(editor, [statement] if statement else [])
 
     def _run(self, editor: SqlEditor, statements: list[Statement]) -> None:
@@ -344,7 +346,8 @@ class SqlTab(QWidget):
             isinstance(self.ctx.db, RemoteDatabase)
             and self.ctx.db.driver.ddl_auto_commits
             and self.ctx.db.has_unsaved_changes
-            and any(first_keyword(s.text) in {"CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME"} for s in statements)
+            and any(remote_keyword(s.text, self.ctx.db.dialect.name)
+                    in {"CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME"} for s in statements)
         ):
             answer = QMessageBox.question(
                 self,
@@ -467,19 +470,34 @@ class SqlTab(QWidget):
     @property
     def is_running(self) -> bool:
         """True while an asynchronous remote SQL execution is in progress."""
-        return self._remote_running
+        return self.ctx.sql_running
 
     def _run_remote_async(self, editor: SqlEditor, statements: list[Statement]) -> None:
-        if self._remote_running:
+        if self.ctx.sql_running:
             return
-        self._remote_running = True
-        self.execute_all_action.setEnabled(False)
-        self.execute_line_action.setEnabled(False)
+        self.ctx.set_sql_running(True)
         remote_db = self.ctx.remote_db
+        dialect = remote_db.dialect.name
         progress = QProgressDialog(ui_text("Executing SQL…"), ui_text("Stop"), 0, 0, self)
         progress.setWindowModality(Qt.WindowModality.NonModal)
         progress.setMinimumDuration(300)
-        progress.canceled.connect(remote_db.cancel)
+        stopped = threading.Event()
+        cancel_sent = threading.Event()
+
+        def _cancel() -> None:
+            try:
+                remote_db.cancel()
+            except Exception:
+                pass  # best effort: the statement may have finished already
+            finally:
+                cancel_sent.set()
+
+        def _stop() -> None:
+            # Cancelling talks to the server too, so it must not block the window.
+            stopped.set()
+            threading.Thread(target=_cancel, daemon=True).start()
+
+        progress.canceled.connect(_stop)
 
         def _work() -> tuple[list[StatementResult], StatementResult | None, float, bool, bool]:
             results: list[StatementResult] = []
@@ -487,24 +505,31 @@ class SqlTab(QWidget):
             schema_changed = data_changed = False
             total_ms = 0.0
             for statement in statements:
+                if stopped.is_set():
+                    break
                 res = execute_statement(remote_db, statement, max_rows=10000)
                 results.append(res)
                 total_ms += res.elapsed_ms
-                keyword = first_keyword(statement.text)
+                keyword = remote_keyword(statement.text, dialect)
+                writes = is_remote_write_sql(statement.text, dialect)
                 if res.ok:
-                    schema_changed |= keyword in _SCHEMA_KEYWORDS
-                    data_changed |= keyword not in _READ_KEYWORDS
+                    # SELECT ... INTO creates a table in PostgreSQL
+                    schema_changed |= keyword in _SCHEMA_KEYWORDS or (writes and keyword == "SELECT")
+                    data_changed |= writes or keyword not in _READ_KEYWORDS
                     if res.returns_rows:
                         last_rows = res
                 else:
                     break
+            if stopped.is_set():
+                cancel_sent.wait(15)  # a late cancel request would hit the next statement
             return results, last_rows, total_ms, schema_changed, data_changed
 
         def _cleanup() -> None:
-            self._remote_running = False
+            # QProgressDialog.close() emits canceled() even when nobody pressed Stop.
+            progress.canceled.disconnect(_stop)
             progress.close()
             progress.deleteLater()
-            self._update_actions()
+            self.ctx.set_sql_running(False)
 
         def _done(payload: tuple[list[StatementResult], StatementResult | None, float, bool, bool]) -> None:
             results, last_rows, total_ms, schema_changed, data_changed = payload
@@ -513,6 +538,8 @@ class SqlTab(QWidget):
                 self._log_result(res)
                 if not res.ok:
                     editor.highlight_error(res.statement.start, res.statement.end)
+            if stopped.is_set():
+                self.messages.appendPlainText(ui_text("Stopped."))
             self._apply_run_results(last_rows, len(results), total_ms, schema_changed, data_changed)
 
         def _fail(message: str) -> None:

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 from sqlite_workbench.core.database import Database, DatabaseError
@@ -90,18 +92,32 @@ def guess_type(values: list[str]) -> str:
     filled = [v for v in values if v != ""]
     if not filled:
         return "TEXT"
-    try:
-        for value in filled:
-            int(value)
+    if all(_is_plain_integer(v) for v in filled):
         return "INTEGER"
-    except ValueError:
-        pass
-    try:
-        for value in filled:
-            float(value)
+    if all(_is_plain_number(v) for v in filled):
         return "REAL"
-    except ValueError:
-        return "TEXT"
+    return "TEXT"
+
+
+# int() and float() also accept "00123", "+90532...", "1_000", "nan" and "12E4". Storing
+# those as numbers would silently change student numbers, phone numbers and product codes.
+_INTEGER_RE = re.compile(r"-?(?:0|[1-9][0-9]*)")
+_NUMBER_RE = re.compile(r"-?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-][0-9]+)?")
+
+
+def _fits_sqlite_integer(number: int) -> bool:
+    return -(2 ** 63) <= number < 2 ** 63
+
+
+def _is_plain_integer(value: str) -> bool:
+    value = value.strip()
+    return bool(_INTEGER_RE.fullmatch(value)) and _fits_sqlite_integer(int(value))
+
+
+def _is_plain_number(value: str) -> bool:
+    """True if storing ``value`` as a float keeps every digit."""
+    value = value.strip()
+    return bool(_NUMBER_RE.fullmatch(value)) and Decimal(value) == Decimal(repr(float(value)))
 
 
 def _convert(value: str, column_type: str) -> object:
@@ -109,7 +125,8 @@ def _convert(value: str, column_type: str) -> object:
     if value == "":
         return None
     if column_type == "INTEGER":
-        return int(value)
+        number = int(value)
+        return number if _fits_sqlite_integer(number) else value
     if column_type == "REAL":
         return float(value)
     return value
