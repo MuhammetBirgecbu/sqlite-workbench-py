@@ -10,6 +10,7 @@ primary key columns for ``WITHOUT ROWID`` tables. Views are read-only.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, Qt, Signal
@@ -38,6 +39,8 @@ class TableModel(QAbstractTableModel):
     """Emitted after the model changed data in the database."""
     error = Signal(str)
     """Emitted with a message when a database operation failed."""
+    loading_changed = Signal(bool)
+    """Emitted when an asynchronous remote reload starts (True) or finishes (False)."""
 
     def __init__(self, db: DatabaseLike) -> None:
         super().__init__()
@@ -54,13 +57,25 @@ class TableModel(QAbstractTableModel):
         self._keys: list[tuple[Any, ...]] = []
         self._total = 0
         self.total_is_estimated = False
+        self._async_submit: Callable[..., None] | None = None
+        self._load_gen = 0
+
+    def set_async_submit(self, submit: Callable[..., None] | None) -> None:
+        """Enable (or disable) background loading for ``reload()`` calls."""
+        self._async_submit = submit
+        if submit is None:
+            self._load_gen += 1
 
     def _quote(self, name: str) -> str:
         return self.db.dialect.quote_identifier(name)
 
     # ----------------------------------------------------------- loading
-    def set_table(self, table: str | None) -> None:
-        """Show ``table`` (None clears the model). Filters and sorting are reset."""
+    def set_table(self, table: str | None, columns: list[Column] | None = None) -> None:
+        """Show ``table`` (None clears the model). Filters and sorting are reset.
+
+        When ``columns`` is provided (e.g. from ``ctx.schema``), remote engines skip
+        re-running ``load_schema()`` on every table switch.
+        """
         self.table = table
         self.filters = {}
         self.sort_column = None
@@ -69,13 +84,15 @@ class TableModel(QAbstractTableModel):
         self.editable = False
         if table:
             if isinstance(self.db, Database):
-                self.columns = [c for c in table_columns(self.db, table)]
+                self.columns = list(columns) if columns is not None else [c for c in table_columns(self.db, table)]
                 is_table = object_type(self.db, table) == "table"
                 if is_table and has_rowid(self.db, table):
                     occupied = {c.name.lower() for c in self.columns}
                     self.key_columns = [k for k in ("_rowid_", "rowid", "oid") if k not in occupied][:1]
                 elif is_table:
                     self.key_columns = primary_key_columns(self.db, table)
+            elif columns is not None:
+                self.columns = list(columns)
             else:
                 obj = self.db.load_schema().find(table)
                 self.columns = list(obj.columns) if obj else []
@@ -88,26 +105,71 @@ class TableModel(QAbstractTableModel):
 
     def reload(self) -> None:
         """Re-read the row count and the first chunk (after filters, sorting or edits)."""
-        self.beginResetModel()
-        self._rows, self._keys, self._total = [], [], 0
-        self.total_is_estimated = False
-        if self.table:
-            try:
-                where, params = self._where()
-                estimate = None
-                if not where and hasattr(self.db, "estimate_row_count"):
-                    estimate = self.db.estimate_row_count(self.table)
-                if estimate is not None and estimate >= 1000:
-                    self._total = estimate
-                    self.total_is_estimated = True
-                else:
-                    self._total = int(self.db.query_value(
-                        f"SELECT count(*) FROM {self._quote(self.table)}{where}", params) or 0)
-                self._fetch(self.CHUNK_SIZE)
-            except DatabaseError as exc:
-                self._total = 0
-                self.error.emit(str(exc))
-        self.endResetModel()
+        self._load_gen += 1
+        gen = self._load_gen
+
+        if not self.table:
+            self.beginResetModel()
+            self._rows, self._keys, self._total = [], [], 0
+            self.total_is_estimated = False
+            self.endResetModel()
+            self.loading_changed.emit(False)
+            return
+
+        db = self.db
+        table = self.table
+        where, params = self._where()
+        select_sql, select_params = self._select_sql()
+        count_sql = f"SELECT count(*) FROM {self._quote(table)}{where}"
+        n_keys = len(self.key_columns)
+        chunk_size = self.CHUNK_SIZE
+
+        def _fetch_page() -> tuple[int, bool, list[tuple[Any, ...]], list[list[Any]]]:
+            estimated = False
+            estimate = None
+            if not where and hasattr(db, "estimate_row_count"):
+                estimate = db.estimate_row_count(table)
+            if estimate is not None and estimate >= 1000:
+                total = estimate
+                estimated = True
+            else:
+                total = int(db.query_value(count_sql, params) or 0)
+            raw_rows = db.query(select_sql, [*select_params, chunk_size, 0])
+            keys = [tuple(r[:n_keys]) for r in raw_rows]
+            rows = [list(r[n_keys:]) for r in raw_rows]
+            return total, estimated, keys, rows
+
+        def _apply(payload: tuple[int, bool, list[tuple[Any, ...]], list[list[Any]]]) -> None:
+            if gen != self._load_gen:
+                return
+            total, estimated, keys, rows = payload
+            self.beginResetModel()
+            self._total = total
+            self.total_is_estimated = estimated
+            self._keys = keys
+            self._rows = rows
+            self.endResetModel()
+            self.loading_changed.emit(False)
+
+        def _fail(message: str) -> None:
+            if gen != self._load_gen:
+                return
+            self.beginResetModel()
+            self._rows, self._keys, self._total = [], [], 0
+            self.total_is_estimated = False
+            self.endResetModel()
+            self.loading_changed.emit(False)
+            self.error.emit(message)
+
+        if self._async_submit is not None:
+            self.loading_changed.emit(True)
+            self._async_submit(_fetch_page, on_done=_apply, on_error=_fail)
+            return
+
+        try:
+            _apply(_fetch_page())
+        except DatabaseError as exc:
+            _fail(str(exc))
 
     def _where(self) -> tuple[str, list[Any]]:
         dialect = self.db.dialect

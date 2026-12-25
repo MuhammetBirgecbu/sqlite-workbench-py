@@ -97,6 +97,7 @@ def test_remote_postgres_ui_capabilities_schema_and_diagram(tmp_path: Path) -> N
         assert not win.structure_tab.schema_combo_action.isVisible()
         assert not win.browse_tab.add_button.isHidden()
     finally:
+        win.ctx.worker.shutdown()
         win.ctx.db.close()
         win.deleteLater()
         app.processEvents()
@@ -132,6 +133,69 @@ def test_mysql_ddl_warning_when_transaction_open(tmp_path: Path, monkeypatch) ->
         assert asked and "MySQL/MariaDB" in asked[0]
         assert win.ctx.db.has_unsaved_changes  # cancelled, so nothing executed
     finally:
+        win.ctx.worker.shutdown()
+        win.ctx.db.close()
+        win.deleteLater()
+        app.processEvents()
+
+
+def test_browse_table_reuses_cached_schema_and_avoids_extra_search_reload(tmp_path: Path) -> None:
+    app, win = _make_window(tmp_path)
+    try:
+        schema_calls = 0
+
+        class CountingFakeDriver(FakeDriver):
+            def load_schema(self, schema=None):
+                nonlocal schema_calls
+                schema_calls += 1
+                return super().load_schema(schema)
+
+        profile = ConnectionProfile(
+            name="Cache Test PG",
+            kind="postgresql",
+            host="db.local",
+            port=5432,
+            database="shop",
+            user="alice",
+            read_only=True,
+            schema="public",
+        )
+        drv = CountingFakeDriver(dialect=POSTGRES_DIALECT, supports_schemas=True)
+        assert win.connect_profile(profile, params=profile.to_connect_params("pw"), driver=drv)
+        assert schema_calls == 1
+
+        # Selecting a table in BrowseTab must reuse ctx.schema and load asynchronously
+        import time as _time
+
+        def _drain():
+            app.processEvents()
+            done: list[bool] = []
+            win.ctx.worker.submit(lambda: True, on_done=done.append)
+            end = _time.monotonic() + 3.0
+            while not done and _time.monotonic() < end:
+                app.processEvents()
+                _time.sleep(0.01)
+
+        win.browse_tab.search.setText("needle")
+        _drain()
+        loading_states: list[bool] = []
+        win.browse_tab.model.loading_changed.connect(loading_states.append)
+        drv.history.clear()
+        win.browse_tab._set_table("books")
+
+        deadline = _time.monotonic() + 3.0
+        while (not loading_states or loading_states[-1]) and _time.monotonic() < deadline:
+            app.processEvents()
+            _time.sleep(0.01)
+
+        assert schema_calls == 1
+        assert loading_states == [True, False]
+        assert win.browse_tab.loading_bar.isHidden()
+        assert win.browse_tab.loading_label.isHidden()
+        assert win.browse_tab.search.text() == ""
+        assert len([sql for sql in drv.history if "SELECT count(*)" in sql]) == 1
+    finally:
+        win.ctx.worker.shutdown()
         win.ctx.db.close()
         win.deleteLater()
         app.processEvents()
