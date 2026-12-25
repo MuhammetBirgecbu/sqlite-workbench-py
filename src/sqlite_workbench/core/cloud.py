@@ -28,6 +28,10 @@ TIMEOUT = (7, 35)
 INTERVALS = (15, 30, 60)
 # Leave room for MIME encoding before sending through the Gmail API.
 MAIL_LIMIT = 17 * 1024 * 1024
+# Seconds a snapshot may take in total, and how long it waits for a locked database.
+SNAPSHOT_LIMIT = 120
+LOCK_WAIT = 20
+SQLITE_OK, SQLITE_DONE = 0, 101  # sqlite3 exports these names only from Python 3.11
 
 
 class CloudError(Exception):
@@ -70,14 +74,24 @@ def snapshot(path: Path):
     """Read committed pages (including WAL) via a separate, read-only connection."""
     with TemporaryDirectory(prefix="workbench-") as tmp:
         target = Path(tmp) / "snapshot.db"
-        deadline = time.monotonic() + 120
+        started = last_copied = time.monotonic()
 
         def progress(status, remaining, total):
-            if remaining and time.monotonic() > deadline:
+            # A locked source reports SQLITE_BUSY with remaining=0 and is retried forever,
+            # so only SQLITE_DONE means that nothing is left to do.
+            nonlocal last_copied
+            if status == SQLITE_DONE:
+                return
+            now = time.monotonic()
+            if status == SQLITE_OK:
+                last_copied = now
+            elif now - last_copied > LOCK_WAIT:
+                raise CloudError("busy")
+            if now - started > SNAPSHOT_LIMIT:
                 raise CloudError("snapshot")
 
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True,
-                                     timeout=4)) as source, closing(sqlite3.connect(target)) as dest:
+                                     timeout=1)) as source, closing(sqlite3.connect(target)) as dest:
             source.backup(dest, pages=512, progress=progress)
             if dest.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
                 raise CloudError("snapshot")
@@ -255,6 +269,8 @@ def download(account: Account, file_id: str, destination: Path):
     """Restore to a new file only. Never extract an untrusted ZIP path."""
     if not file_id.replace("-", "").replace("_", "").isalnum():
         raise CloudError("snapshot")
+    if destination.exists():
+        raise FileExistsError(destination)
     with connect(account) as http, TemporaryDirectory() as tmp:
         archive = Path(tmp) / "backup.zip"
         with http.get(FILES + "/" + file_id, params={"alt": "media"}, stream=True,

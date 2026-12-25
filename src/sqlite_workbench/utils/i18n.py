@@ -256,6 +256,7 @@ TR = {
     "Executing SQL…": "SQL çalışıyor…",
     "Stop": "Durdur",
     "Stopped.": "Durduruldu.",
+    "Wait for the remote query to finish.": "Önce uzak sorgunun bitmesini bekleyin.",
     "Run a query first.": "Önce sorgu çalıştırın.",
     "Nothing to execute.": "Çalıştırılacak komut yok.",
     "Foreign Keys": "Yabancı anahtarlar",

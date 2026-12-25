@@ -40,7 +40,9 @@ class TableModel(QAbstractTableModel):
     error = Signal(str)
     """Emitted with a message when a database operation failed."""
     loading_changed = Signal(bool)
-    """Emitted when an asynchronous remote reload starts (True) or finishes (False)."""
+    """Emitted when an asynchronous remote load starts (True) or finishes (False)."""
+    total_changed = Signal()
+    """The number of rows became known more precisely while paging."""
 
     def __init__(self, db: DatabaseLike) -> None:
         super().__init__()
@@ -59,13 +61,21 @@ class TableModel(QAbstractTableModel):
         self._revision = None
         self._rowid_table = False
         self._total = 0
+        self.unfiltered_rows = 0
         self.total_is_estimated = False
         self._async_submit: Callable[..., None] | None = None
+        self._call: Callable[[Callable[[], Any]], Any] = lambda fn: fn()
         self._load_gen = 0
+        self._reset_paging()
 
-    def set_async_submit(self, submit: Callable[..., None] | None) -> None:
-        """Enable (or disable) background loading for ``reload()`` calls."""
+    def set_async_submit(self, submit: Callable[..., None] | None,
+                         call: Callable[[Callable[[], Any]], Any] | None = None) -> None:
+        """Enable (or disable) background loading of rows.
+
+        ``call`` runs a function that uses the connection and waits for its result.
+        """
         self._async_submit = submit
+        self._call = call or (lambda fn: fn())
         if submit is None:
             self._load_gen += 1
 
@@ -111,6 +121,7 @@ class TableModel(QAbstractTableModel):
     def reload(self, recount: bool = True) -> None:
         """Keep local keyset paging separate from remote, asynchronous queries."""
         self._load_gen += 1
+        self._reset_paging()
         if isinstance(self.db, Database):
             self.total_is_estimated = False
             self._reload_local(recount)
@@ -127,13 +138,18 @@ class TableModel(QAbstractTableModel):
                 where, params = self._where()
                 # data_version sees commits from other connections; total_changes sees ours.
                 revision = (self.db.query_value("PRAGMA data_version"), self.db.connection.total_changes)
-                if recount or revision != self._revision:
+                page = self._read_page(self.CHUNK_SIZE)
+                if where and len(page) < self.CHUNK_SIZE:
+                    self._total = len(page)  # everything that matches: no second full scan
+                elif recount or revision != self._revision:
                     self._total = int(self.db.query_value(
                         f"SELECT count(*) FROM {self._quote(self.table)}{where}", params) or 0)
                 else:
                     self._total = previous_total
                 self._revision = revision
-                self._fetch(self.CHUNK_SIZE)
+                self._store(page)
+                if not where:
+                    self.unfiltered_rows = self._total
             except DatabaseError as exc:
                 self._total = 0
                 self.error.emit(str(exc))
@@ -177,6 +193,9 @@ class TableModel(QAbstractTableModel):
             if gen != self._load_gen:
                 return
             total, estimated, keys, rows = payload
+            if estimated and len(rows) < chunk_size:  # the statistics were wrong: this is all
+                total, estimated = len(rows), False
+            self._page_pending = False
             self.beginResetModel()
             self._total = total
             self.total_is_estimated = estimated
@@ -184,10 +203,12 @@ class TableModel(QAbstractTableModel):
             self._rows = rows
             self.endResetModel()
             self.loading_changed.emit(False)
+            self._resume_waiting()
 
         def _fail(message: str) -> None:
             if gen != self._load_gen:
                 return
+            self._page_pending = False
             self.beginResetModel()
             self._rows, self._keys, self._total = [], [], 0
             self.total_is_estimated = False
@@ -196,6 +217,7 @@ class TableModel(QAbstractTableModel):
             self.error.emit(message)
 
         if self._async_submit is not None:
+            self._page_pending = True  # the old rows must not be continued meanwhile
             self.loading_changed.emit(True)
             self._async_submit(_fetch_page, on_done=_apply, on_error=_fail)
             return
@@ -215,7 +237,7 @@ class TableModel(QAbstractTableModel):
             clauses = [dialect.contains_expr(dialect.quote_identifier(c.name))
                        for c in self.columns]
             where += (" AND " if where else " WHERE ") + "(" + " OR ".join(clauses) + ")"
-            params.extend([self.search] * len(clauses))
+            params.extend([dialect.contains_param(self.search)] * len(clauses))
         return where, params
 
     def search_all(self, text: str) -> None:
@@ -248,51 +270,125 @@ class TableModel(QAbstractTableModel):
             sql = f"SELECT {select_list} FROM {q(self.table or '')}{where}"
             return sql + f" ORDER BY {key_sql} ASC LIMIT ?", params
         sql = f"SELECT {select_list} FROM {q(self.table or '')}{where}"
+        order = []
         if self.sort_column is not None and self.sort_column < len(self.columns):
             direction = "DESC" if self.sort_order == Qt.SortOrder.DescendingOrder else "ASC"
-            sql += f" ORDER BY {q(self.columns[self.sort_column].name)} {direction}"
+            order.append(f"{q(self.columns[self.sort_column].name)} {direction}")
+        if not isinstance(self.db, Database):
+            # Servers return unordered rows in any order, so without a unique key the
+            # pages could repeat some rows and skip others.
+            order += [q(c.name) for c in sorted(self.columns, key=lambda c: c.pk)
+                      if c.pk and (self.sort_column is None or c is not self.columns[self.sort_column])]
+        if order:
+            sql += " ORDER BY " + ", ".join(order)
         return f"{sql} {dialect.limit_offset()}", params
 
-    def _fetch(self, count: int) -> int:
-        """Append up to ``count`` more rows to the cache; returns how many were read."""
+    # ------------------------------------------------------------ paging
+    def _reset_paging(self) -> None:
+        self._page_pending = False
+        self._exhausted = False
+        self._waiting: tuple[int, Callable[[], None] | None] | None = None
+
+    @property
+    def _loads_in_background(self) -> bool:
+        return self._async_submit is not None and not isinstance(self.db, Database)
+
+    def _page_query(self, count: int) -> tuple[str, list[Any]]:
         sql, params = self._select_sql()
-        use_keyset = self._uses_keyset()
-        query_params = [*params, count] if use_keyset else [*params, count, len(self._rows)]
-        rows = self.db.query(sql, query_params)
+        return sql, [*params, count] if self._uses_keyset() else [*params, count, len(self._rows)]
+
+    def _read_page(self, count: int) -> list[tuple[Any, ...]]:
+        return self.db.query(*self._page_query(count))
+
+    def _store(self, page: list[tuple[Any, ...]]) -> None:
+        """Append the rows of a page to the cache."""
         n_keys = len(self.key_columns)
-        for row in rows:
-            self._keys.append(tuple(row[:n_keys]))
-            self._rows.append(list(row[n_keys:]))
-        if use_keyset and rows:
-            self._last_key = rows[-1][0]
-        return len(rows)
+        self._keys.extend(tuple(row[:n_keys]) for row in page)
+        self._rows.extend(list(row[n_keys:]) for row in page)
+        if page and self._uses_keyset():
+            self._last_key = page[-1][0]
+
+    def _has_more(self) -> bool:
+        # An estimate may be too low, so then only a short page marks the end.
+        return not self._exhausted and (self.total_is_estimated or len(self._rows) < self._total)
 
     def canFetchMore(self, parent: Index = QModelIndex()) -> bool:  # noqa: N802
-        return not parent.isValid() and len(self._rows) < self._total
+        return not parent.isValid() and not self._page_pending and self._has_more()
 
     def fetchMore(self, parent: Index = QModelIndex()) -> None:  # noqa: N802
-        if parent.isValid():
-            return
-        start = len(self._rows)
-        wanted = min(self.CHUNK_SIZE, self._total - start)
-        if wanted <= 0:
-            return
-        self.beginInsertRows(QModelIndex(), start, start + wanted - 1)
-        try:
-            read = self._fetch(wanted)
-        except DatabaseError as exc:
-            read = 0
-            self.error.emit(str(exc))
-        if read < wanted:  # the table shrank meanwhile
-            del self._rows[start + read:]
-            del self._keys[start + read:]
-            self._total = len(self._rows)
-        self.endInsertRows()
+        if self.canFetchMore(parent):
+            self._load_page(self.CHUNK_SIZE)
 
-    def ensure_loaded(self, row: int) -> None:
-        """Load rows until ``row`` is in the cache (used by "Go to row")."""
-        while len(self._rows) <= row and self.canFetchMore():
-            self.fetchMore()
+    def _load_page(self, count: int) -> None:
+        """Read the next ``count`` rows; remote ones arrive later, without blocking the window."""
+        if not self.total_is_estimated:
+            count = min(count, self._total - len(self._rows))
+        if not self._loads_in_background:
+            try:
+                page = self._read_page(count)
+            except DatabaseError as exc:
+                self._page_failed(str(exc))
+            else:
+                self._append_page(page, count)
+            return
+        gen, db = self._load_gen, self.db
+        sql, params = self._page_query(count)
+
+        def _done(page: list[tuple[Any, ...]]) -> None:
+            if gen == self._load_gen:
+                self._page_pending = False
+                self.loading_changed.emit(False)
+                self._append_page(page, count)
+                self._resume_waiting()
+
+        def _failed(message: str) -> None:
+            if gen == self._load_gen:
+                self._page_pending = False
+                self.loading_changed.emit(False)
+                self._page_failed(message)
+
+        self._page_pending = True
+        self.loading_changed.emit(True)
+        self._async_submit(lambda: db.query(sql, params), on_done=_done, on_error=_failed)
+
+    def _append_page(self, page: list[tuple[Any, ...]], wanted: int) -> None:
+        start = len(self._rows)
+        loaded = start + len(page)
+        if len(page) < wanted:  # the end, or the table shrank meanwhile
+            self._total, self.total_is_estimated = loaded, False
+        elif self.total_is_estimated:
+            self._total = max(self._total, loaded)
+        if page:  # announce only rows that really arrived
+            self.beginInsertRows(QModelIndex(), start, loaded - 1)
+            self._store(page)
+            self.endInsertRows()
+        self.total_changed.emit()
+
+    def _page_failed(self, message: str) -> None:
+        self._exhausted = True  # ask again after the next reload, not on every scroll
+        self._waiting = None
+        self.error.emit(message)
+
+    def ensure_loaded(self, row: int, then: Callable[[], None] | None = None) -> None:
+        """Load rows until ``row`` is in the cache, then call ``then`` ("Go to row")."""
+        if self._page_pending:
+            self._waiting = (row, then)
+            return
+        if len(self._rows) <= row and self._has_more():
+            # One large page: every page of a sorted table sorts the whole table again.
+            pages = -(-(row + 1 - len(self._rows)) // self.CHUNK_SIZE)
+            if self._loads_in_background:
+                self._waiting = (row, then)
+                self._load_page(pages * self.CHUNK_SIZE)
+                return
+            self._load_page(pages * self.CHUNK_SIZE)
+        if then is not None:
+            then()
+
+    def _resume_waiting(self) -> None:
+        if self._waiting is not None:
+            (row, then), self._waiting = self._waiting, None
+            self.ensure_loaded(row, then)
 
     @property
     def total_rows(self) -> int:
@@ -458,7 +554,7 @@ class TableModel(QAbstractTableModel):
         if self.sort_column is not None:
             direction = "DESC" if self.sort_order == Qt.SortOrder.DescendingOrder else "ASC"
             sql += f" ORDER BY {self._quote(self.columns[self.sort_column].name)} {direction}"
-        return self.db.query(sql + " LIMIT 10001", params)
+        return self._call(lambda: self.db.query(sql + " LIMIT 10001", params))
 
     def column_values(self, column: int) -> list[Any]:
         """All values of one column for the current filter and sort order (for plotting)."""
@@ -469,7 +565,7 @@ class TableModel(QAbstractTableModel):
         if self.sort_column is not None:
             direction = "DESC" if self.sort_order == Qt.SortOrder.DescendingOrder else "ASC"
             sql += f" ORDER BY {self._quote(self.columns[self.sort_column].name)} {direction}"
-        return [row[0] for row in self.db.query(sql, params)]
+        return [row[0] for row in self._call(lambda: self.db.query(sql, params))]
 
     def set_filter(self, column: int, text: str) -> None:
         """Change the filter text of one column and reload."""

@@ -38,29 +38,26 @@ class KeyringPasswordStore:
     def get_password(self, profile_id: str) -> str | None:
         try:
             import keyring
-            from keyring.errors import KeyringError
 
             return keyring.get_password(self.service, profile_id)
-        except (ImportError, KeyringError, RuntimeError):
+        except Exception:  # missing package, no backend, locked vault...
             return None
 
     def set_password(self, profile_id: str, password: str) -> bool:
         try:
             import keyring
-            from keyring.errors import KeyringError
 
             keyring.set_password(self.service, profile_id, password)
             return True
-        except (ImportError, KeyringError, RuntimeError):
+        except Exception:
             return False
 
     def delete_password(self, profile_id: str) -> None:
         try:
             import keyring
-            from keyring.errors import KeyringError, PasswordDeleteError
 
             keyring.delete_password(self.service, profile_id)
-        except (ImportError, KeyringError, PasswordDeleteError, RuntimeError):
+        except Exception:
             pass
 
 

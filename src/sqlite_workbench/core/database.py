@@ -131,11 +131,11 @@ class Database:
         return self._conn
 
     def open(self, path: str | Path, read_only: bool = False) -> None:
-        """Open an existing database file (closing the current one first)."""
+        """Open an existing database file. The current one is closed only if this succeeds."""
         path = Path(path)
         if not path.exists():
             raise DatabaseError(f"File not found: {path}")
-        self.close()
+        conn = None
         try:
             if read_only:
                 uri = path.resolve().as_uri() + "?mode=ro"
@@ -145,7 +145,10 @@ class Database:
             # Reading the schema fails early if the file is not a SQLite database.
             conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
         except sqlite3.Error as exc:
+            if conn is not None:
+                conn.close()
             raise DatabaseError(f"Could not open {path.name}: {exc}") from exc
+        self.close()
         self._setup_connection(conn)
         self._conn, self.path, self.read_only = conn, path, read_only
         self._notify_change()

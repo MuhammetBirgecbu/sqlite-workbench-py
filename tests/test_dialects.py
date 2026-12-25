@@ -47,7 +47,9 @@ def test_dialect_quoting_and_helpers() -> None:
     assert POSTGRES_DIALECT.limit_offset() == "LIMIT %s OFFSET %s"
     assert MYSQL_DIALECT.limit_offset() == "LIMIT %s OFFSET %s"
 
-    assert SQLITE_DIALECT.contains_expr('"title"') == 'instr(lower(CAST("title" AS TEXT)), lower(?)) > 0'
+    assert SQLITE_DIALECT.contains_expr('"title"') == """CAST("title" AS TEXT) LIKE ? ESCAPE '\\'"""
+    assert SQLITE_DIALECT.contains_param("50%_a") == "%50\\%\\_a%"
+    assert POSTGRES_DIALECT.contains_param("50%_a") == "50%_a"
     assert POSTGRES_DIALECT.contains_expr('"title"') == 'strpos(lower(CAST("title" AS TEXT)), lower(%s)) > 0'
     assert MYSQL_DIALECT.contains_expr("`title`") == "LOCATE(lower(%s), lower(CAST(`title` AS CHAR))) > 0"
 
@@ -242,7 +244,7 @@ def test_table_model_and_exporters_with_non_sqlite_dialects(tmp_path: Path) -> N
 
         last_sql, last_params = fake.executed[-1]
         assert f"FROM {q}people{q}" in last_sql
-        assert f"ORDER BY {q}age{q} DESC LIMIT %s OFFSET %s" in last_sql
+        assert f"ORDER BY {q}age{q} DESC, {q}id{q} LIMIT %s OFFSET %s" in last_sql
         assert "%s" in last_sql and "?" not in last_sql
         assert last_params[-2:] == (TableModel.CHUNK_SIZE, 0)
 

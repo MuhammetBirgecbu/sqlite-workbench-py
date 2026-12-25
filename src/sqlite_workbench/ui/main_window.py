@@ -188,10 +188,10 @@ class MainWindow(QMainWindow):
 
     def _on_tab_changed(self, index: int) -> None:
         if index == TAB_SQL:
-            self.plot_dock.set_model(self.sql_tab.result_model)
+            self.plot_dock.set_model(self.sql_tab.result_model, lazy=True)
             self.edit_cell_dock.show_cell(self.sql_tab.result_model, self.sql_tab.result_view.currentIndex())
         elif index == TAB_BROWSE:
-            self.plot_dock.set_model(self.browse_tab.model)
+            self.plot_dock.set_model(self.browse_tab.model, lazy=True)
             self.edit_cell_dock.show_cell(self.browse_tab.model, self.browse_tab.view.currentIndex())
         if index == TAB_PRAGMAS:
             self.pragmas_tab.load()
@@ -215,9 +215,9 @@ class MainWindow(QMainWindow):
         self.sql_tab.current_cell_changed.connect(
             lambda index: self._show_cell(self.sql_tab.result_model, index))
         self.browse_tab.model.modelReset.connect(
-            lambda: self.tabs.currentIndex() == TAB_BROWSE and self.plot_dock.set_model(self.browse_tab.model))
+            lambda: self.tabs.currentIndex() == TAB_BROWSE and self.plot_dock.set_model(self.browse_tab.model, lazy=True))
         self.sql_tab.result_model.modelReset.connect(
-            lambda: self.tabs.currentIndex() == TAB_SQL and self.plot_dock.set_model(self.sql_tab.result_model))
+            lambda: self.tabs.currentIndex() == TAB_SQL and self.plot_dock.set_model(self.sql_tab.result_model, lazy=True))
         self.browse_tab.model.modelReset.connect(
             lambda: self.edit_cell_dock.show_cell(self.browse_tab.model, QModelIndex()))
         self.plot_dock.visibilityChanged.connect(lambda visible: visible and self.plot_dock.draw())
@@ -392,8 +392,9 @@ class MainWindow(QMainWindow):
         self.tabs.setTabVisible(TAB_PRAGMAS, not is_open or caps.pragmas)
         self.diagram_action.setEnabled(is_open)
         self.backup_action.setEnabled(is_open and caps.backup and not dirty)
-        a["write"].setEnabled(dirty and caps.transactions)
-        a["revert"].setEnabled(dirty and caps.transactions)
+        can_finish = dirty and caps.transactions and not self.ctx.sql_running
+        a["write"].setEnabled(can_finish)
+        a["revert"].setEnabled(can_finish)
         a["close_db"].setEnabled(is_open)
         a["save_project"].setEnabled(is_open)
         a["export_csv"].setEnabled(is_open)
@@ -452,11 +453,11 @@ class MainWindow(QMainWindow):
             return False
         try:
             if answer == QMessageBox.StandardButton.Save:
-                self.ctx.db.commit()
+                self.ctx.run(self.ctx.db.commit)
             elif answer == QMessageBox.StandardButton.Discard:
                 # Keep the transaction alive if the later mail prompt cancels exit.
                 if not on_exit:
-                    self.ctx.db.rollback()
+                    self.ctx.run(self.ctx.db.rollback)
             else:
                 return False
         except DatabaseError as exc:
@@ -484,10 +485,12 @@ class MainWindow(QMainWindow):
         if not Path(path).suffix:
             path += ".db"
         try:
-            self.ctx.use_sqlite().create(path)
+            self.ctx.sqlite_db.create(path)
         except DatabaseError as exc:
             self._error(ui_text("New Database"), exc)
+            self.ctx.refresh_schema()  # pending changes may have been discarded above
             return
+        self.ctx.use_sqlite()
         self._after_open(path)
         self.create_table()
 
@@ -507,7 +510,9 @@ class MainWindow(QMainWindow):
     def ask_connect_database(self) -> None:
         """Show the ConnectionDialog for SQLite or remote SQL connections."""
         dialog = ConnectionDialog(self.ctx.connections, parent=self)
-        if not dialog.exec():
+        accepted = dialog.exec()
+        dialog.deleteLater()  # it holds the typed password
+        if not accepted:
             return
         if dialog.result_kind == "sqlite":
             self.ask_open_database(False)
@@ -541,6 +546,7 @@ class MainWindow(QMainWindow):
             self.ctx.connect_remote(profile, params, driver=driver)
         except DatabaseError as exc:
             self._error(ui_text("Connect to Database"), exc)
+            self.ctx.refresh_schema()
             return False
         self.project_path = None
         self.cloud.reset()
@@ -561,10 +567,12 @@ class MainWindow(QMainWindow):
         if not self.maybe_save():
             return False
         try:
-            self.ctx.use_sqlite().open(path, read_only=read_only)
+            self.ctx.sqlite_db.open(path, read_only=read_only)
         except DatabaseError as exc:
             self._error(ui_text("Open Database"), exc)
+            self.ctx.refresh_schema()
             return False
+        self.ctx.use_sqlite()
         self.project_path = None
         self._after_open(path)
         return True
@@ -595,7 +603,7 @@ class MainWindow(QMainWindow):
     def write_changes(self) -> None:
         """Commit the pending transaction (Ctrl+S)."""
         try:
-            self.ctx.db.commit()
+            self.ctx.run(self.ctx.db.commit)
         except DatabaseError as exc:
             self._error(ui_text("Write Changes"), exc)
             return
@@ -606,11 +614,19 @@ class MainWindow(QMainWindow):
         answer = QMessageBox.question(
             self, ui_text("Revert Changes"),
             ui_text("Are you sure you want to undo all changes made to the database file since the last save?"))
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        self.ctx.db.rollback()
+        if answer == QMessageBox.StandardButton.Yes:
+            self.discard_changes()
+
+    def discard_changes(self) -> bool:
+        """Roll back the pending transaction and show the stored data again."""
+        try:
+            self.ctx.run(self.ctx.db.rollback)
+        except DatabaseError as exc:
+            self._error(ui_text("Revert Changes"), exc)
+            return False
         self.ctx.refresh_schema()
         self.ctx.data_changed.emit()
+        return True
 
     # ----------------------------------------------------------- projects
     def ask_open_project(self) -> None:
