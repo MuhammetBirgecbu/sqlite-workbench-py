@@ -340,7 +340,26 @@ TR = {
     "Schema": "Şema",
     "Database ready. Create a table or run CREATE TABLE in the SQL tab.": "Veritabanı hazır. Bir tablo oluşturun veya SQL sekmesinde CREATE TABLE çalıştırın.",
     "This database is empty and read-only.": "Bu veritabanı boş ve salt okunur.",
-    "Create a .db file or open an existing SQLite database.": "Yeni bir .db dosyası oluşturun veya mevcut bir veritabanını açın."
+    "Create a .db file or open an existing SQLite database.": "Yeni bir .db dosyası oluşturun veya mevcut bir veritabanını açın.",
+    "Unlock Encrypted Database": "Şifreli veritabanını aç",
+    "Enter the passphrase for {}:": "{} dosyası için şifre girin:",
+    "Show": "Göster",
+    "Hide": "Gizle",
+    "Format:": "Sürüm:",
+    "SQLCipher 4 (default)": "SQLCipher 4 (varsayılan)",
+    "Remember passphrase (system vault)": "Şifreyi hatırla (sistem kasası)",
+    "New password:": "Yeni şifre:",
+    "Confirm password:": "Şifreyi onayla:",
+    "Passphrase cannot be empty.": "Şifre boş olamaz.",
+    "Passphrases do not match.": "Şifreler eşleşmiyor.",
+    "Encrypt Database...": "Veritabanını şifrele...",
+    "Change Passphrase...": "Şifreleme parolasını değiştir...",
+    "Export Unencrypted Copy...": "Şifresiz kopya olarak dışa aktar...",
+    "Forget Saved Passphrase": "Kayıtlı veritabanı şifresini unut",
+    "Encrypted copy created. Open it now?": "Şifreli kopya oluşturuldu. Şimdi açılsın mı?",
+    "Passphrase changed.": "Şifre değiştirildi.",
+    "Unencrypted copy created.": "Şifresiz kopya oluşturuldu.",
+    "Saved passphrase removed.": "Kayıtlı şifre silindi."
 }
 
 _language = "en"

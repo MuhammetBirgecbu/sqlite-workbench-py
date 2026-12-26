@@ -139,6 +139,14 @@ $env:SW_TEST_MARIADB_DSN="mysql://sw_user:sw_password@localhost:3307/sw_test"
 python -m pytest -m remote -v
 ```
 
+## Şifreli SQLite Veritabanları (SQLCipher)
+
+DB Browser for SQLite (SQLCipher) ile uyumlu AES-256 şifreli `.db` dosyaları desteklenir (**SQLCipher 4** ve **SQLCipher 3**):
+
+- **Otomatik açılış:** Şifreli bir `.db` dosyası seçildiğinde şifre ve SQLCipher sürümü sorulur; isteğe bağlı **Şifreyi hatırla** seçeneği şifreyi `keyring` sistem kasasında saklar.
+- **Araçlar menüsü:** *Veritabanını şifrele…*, *Şifreleme parolasını değiştir…* (`PRAGMA rekey`), *Şifresiz kopya olarak dışa aktar…* ve *Kayıtlı veritabanı şifresini unut*.
+- **Güvenlik:** `PRAGMA key` ve `PRAGMA rekey` ifadeleri **SQL Günlüğü**'nde otomatik olarak `'***'` şeklinde maskelenir. Google Drive / Gmail yedekleri de şifre çözülmeden şifreli ZIP olarak alınır.
+
 ## Kullanım sınırları ve veri güvenliği
 
 - **Dosya → Veritabanını yedekle** seçeneği bekleyen değişiklikler kapandıktan sonra yeni bir dosya oluşturur. Mevcut dosyanın üzerine yazmaz.
@@ -146,7 +154,7 @@ python -m pytest -m remote -v
 - Başlıklı CSV verilerini mevcut tabloya eklerken yazılabilir sütun adları eşleşmelidir. Başlıksız dosyalarda sıra önemlidir. Excel için UTF-8 BOM, gerektiğinde CP1254 seçilebilir.
 - Veri tablosu satırları 1.000’lik gruplarla yükler. SQL sonuçlarında ilk 10.000 satır görünür. Sonuçların dışa aktarımı da bu satırlarla sınırlıdır. Tüm tablo için Dosya menüsünden dışa aktarın.
 - Yeni kayıt formu tek sütunlu yabancı anahtar için ilk 500 seçeneği gösterir. Daha sonraki anahtarları elle yazabilirsiniz. Zorunlu alanlar yıldızlıdır.
-- Şifreli SQLite veritabanları ve SSH tüneli desteklenmez. Uzak bağlantılarda *Verilere göz at* salt okunurdur. Bazı ayrıntılı uyarılar ve veritabanı hata metinleri İngilizce kalabilir.
+- SSH tüneli desteklenmez. Uzak bağlantılarda *Verilere göz at* salt okunurdur. Bazı ayrıntılı uyarılar ve veritabanı hata metinleri İngilizce kalabilir.
 
 ## Kısayollar
 

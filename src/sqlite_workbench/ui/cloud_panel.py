@@ -362,7 +362,12 @@ class CloudPanel(QObject):
             self.status(self.t("Drive yedeği hazır · ", "Drive backup ready · ") + path.name)
 
         self.timer.stop()
-        self.run(partial(cloud.backup, self.account, path), done)
+        sq = self.window.ctx.sqlite_db
+        if sq.is_encrypted:
+            task = partial(cloud.backup, self.account, path, passphrase=sq._passphrase, cipher_compat=sq.cipher_compat)
+        else:
+            task = partial(cloud.backup, self.account, path)
+        self.run(task, done)
 
     def confirm_exit(self):
         """Called only after the local editors and transactions have been resolved."""
@@ -386,7 +391,12 @@ class CloudPanel(QObject):
         self.timer.stop()
         self.window.setEnabled(False)
         self.status(self.t("Gmail yedeği gönderiliyor…", "Sending Gmail backup…"))
-        self.run(partial(cloud.backup, self.account, path, summary), self.sent)
+        sq = self.window.ctx.sqlite_db
+        if sq.is_encrypted:
+            task = partial(cloud.backup, self.account, path, summary, passphrase=sq._passphrase, cipher_compat=sq.cipher_compat)
+        else:
+            task = partial(cloud.backup, self.account, path, summary)
+        self.run(task, self.sent)
         return False
 
     def sent(self, _, error):

@@ -28,8 +28,18 @@ from PySide6.QtWidgets import (
 
 from sqlite_workbench import APP_NAME, __version__
 from sqlite_workbench.core import tools
-from sqlite_workbench.core.database import Database, DatabaseError
+from sqlite_workbench.core.database import (
+    Database,
+    DatabaseError,
+    EncryptionRequiredError,
+    InvalidPassphraseError,
+)
 from sqlite_workbench.core.drivers import ConnectParams, Driver
+from sqlite_workbench.core.encryption import (
+    forget_passphrase,
+    get_saved_passphrase,
+    save_passphrase,
+)
 from sqlite_workbench.core.importers import import_sql_file
 from sqlite_workbench.core.table_builder import drop_object
 from sqlite_workbench.models.formatting import DisplayOptions
@@ -38,6 +48,7 @@ from sqlite_workbench.ui.dialogs.connection_dialog import ConnectionDialog
 from sqlite_workbench.ui.dialogs.export_dialog import FORMAT_CSV, FORMAT_JSON, FORMAT_SQL, ExportDialog
 from sqlite_workbench.ui.dialogs.import_csv_dialog import ImportCsvDialog
 from sqlite_workbench.ui.dialogs.index_dialog import IndexDialog
+from sqlite_workbench.ui.dialogs.password_dialog import SetPasswordDialog, UnlockDialog
 from sqlite_workbench.ui.dialogs.preferences_dialog import PreferencesDialog
 from sqlite_workbench.ui.dialogs.table_dialog import TableDialog
 from sqlite_workbench.ui.docks.edit_cell_dock import EditCellDock
@@ -154,6 +165,10 @@ class MainWindow(QMainWindow):
             "quick_check": self._action(ui_text("&Quick Integrity Check"), lambda: self.run_check("quick")),
             "fk_check": self._action(ui_text("&Foreign-Key Check"), lambda: self.run_check("foreign_keys")),
             "optimize": self._action(ui_text("&Optimize"), self.optimize),
+            "encrypt_db": self._action(ui_text("Encrypt Database..."), self.encrypt_database),
+            "change_password": self._action(ui_text("Change Passphrase..."), self.change_passphrase),
+            "decrypt_db": self._action(ui_text("Export Unencrypted Copy..."), self.export_decrypted_copy),
+            "forget_password": self._action(ui_text("Forget Saved Passphrase"), self.forget_saved_passphrase),
             "goto_row": self._action(ui_text("&Go to Row..."), self.go_to_row, "Ctrl+G"),
             "reset_layout": self._action(ui_text("Reset Window Layout"), self.reset_layout, "Alt+0"),
             "about": self._action(ui_text("&About"), self.show_about),
@@ -283,6 +298,9 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(self.diagram_action)
         for name in ("compact", "integrity", "quick_check", "fk_check", "optimize"):
             tools_menu.addAction(a[name])
+        tools_menu.addSeparator()
+        for name in ("encrypt_db", "change_password", "decrypt_db", "forget_password"):
+            tools_menu.addAction(a[name])
 
         help_menu = self.menuBar().addMenu(ui_text("&Help"))
         help_menu.addAction(a["about"])
@@ -408,6 +426,12 @@ class MainWindow(QMainWindow):
             a[name].setEnabled(writable and caps.alter_table)
         a["import_sql"].setEnabled(writable and caps.sql_dump)
         a["import_csv"].setEnabled(writable and caps.csv_import)
+        is_sqlite_file = isinstance(db, Database) and is_open and db.path is not None
+        is_enc = is_sqlite_file and db.is_encrypted
+        a["encrypt_db"].setEnabled(is_sqlite_file and not is_enc and not dirty)
+        a["change_password"].setEnabled(is_enc and writable and not dirty)
+        a["decrypt_db"].setEnabled(is_enc and not dirty)
+        a["forget_password"].setEnabled(is_sqlite_file and is_enc)
         self.structure_tab._update_actions()
         self.read_only_label.setVisible(is_open and db.read_only)
         if not is_open:
@@ -424,7 +448,10 @@ class MainWindow(QMainWindow):
             self.setWindowTitle(f"{APP_NAME} - {name}[*]")
             if caps.pragmas and not dirty:
                 encoding = db.query_value("PRAGMA encoding")
-                self.encoding_label.setText(str(encoding))
+                text = str(encoding)
+                if isinstance(db, Database) and db.is_encrypted:
+                    text = f"SQLCipher {db.cipher_compat} · {text}"
+                self.encoding_label.setText(text)
         self.setWindowModified(dirty)
 
     def _error(self, title: str, error: Exception | str) -> None:
@@ -554,20 +581,136 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(self.ctx.server_summary, 5000)
         return True
 
-    def open_database(self, path: str, read_only: bool = False) -> bool:
-        """Open ``path`` (asking about pending changes first). Returns True on success."""
+    def open_database(
+        self,
+        path: str,
+        read_only: bool = False,
+        *,
+        passphrase: str | None = None,
+        cipher_compat: int = 4,
+    ) -> bool:
+        """Open ``path`` (prompting for a SQLCipher passphrase when encrypted)."""
         if path.lower().endswith(PROJECT_SUFFIX):
             return self.open_project(path)
         if not self.maybe_save():
             return False
+        db_path = Path(path)
         try:
-            self.ctx.use_sqlite().open(path, read_only=read_only)
+            self.ctx.use_sqlite().open(
+                path,
+                read_only=read_only,
+                passphrase=passphrase,
+                cipher_compat=cipher_compat,
+            )
+        except EncryptionRequiredError:
+            saved = get_saved_passphrase(db_path)
+            if saved is not None:
+                pw, compat = saved
+                try:
+                    self.ctx.use_sqlite().open(path, read_only=read_only, passphrase=pw, cipher_compat=compat)
+                except InvalidPassphraseError:
+                    forget_passphrase(db_path)
+                else:
+                    self.project_path = None
+                    self._after_open(path)
+                    return True
+            error_msg: str | None = None
+            last_compat = saved[1] if saved is not None else 4
+            while True:
+                dialog = UnlockDialog(db_path.name, error=error_msg, compat=last_compat, parent=self)
+                if not dialog.exec():
+                    return False
+                last_compat = dialog.cipher_compat
+                try:
+                    self.ctx.use_sqlite().open(
+                        path,
+                        read_only=read_only,
+                        passphrase=dialog.passphrase,
+                        cipher_compat=dialog.cipher_compat,
+                    )
+                except InvalidPassphraseError as exc:
+                    error_msg = str(exc)
+                    continue
+                if dialog.remember:
+                    save_passphrase(db_path, dialog.passphrase, dialog.cipher_compat)
+                break
         except DatabaseError as exc:
             self._error(ui_text("Open Database"), exc)
             return False
         self.project_path = None
         self._after_open(path)
         return True
+
+    def encrypt_database(self) -> None:
+        """Create an encrypted SQLCipher copy of the open plain SQLite database."""
+        db = self.ctx.db
+        if not isinstance(db, Database) or db.path is None:
+            return
+        if not self._commit_first(ui_text("Encrypt Database...")):
+            return
+        suggestion = str(db.path.with_name(f"{db.path.stem}_encrypted{db.path.suffix}"))
+        target, _ = QFileDialog.getSaveFileName(self, ui_text("Encrypt Database..."), suggestion, DB_FILTER)
+        if not target:
+            return
+        dialog = SetPasswordDialog(ui_text("Encrypt Database..."), show_compat=True, parent=self)
+        if not dialog.exec():
+            return
+        try:
+            db.encrypt_to(target, dialog.passphrase, compat=dialog.cipher_compat)
+        except DatabaseError as exc:
+            self._error(ui_text("Encrypt Database..."), exc)
+            return
+        answer = QMessageBox.question(
+            self,
+            ui_text("Encrypt Database..."),
+            ui_text("Encrypted copy created. Open it now?"),
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.open_database(target, passphrase=dialog.passphrase, cipher_compat=dialog.cipher_compat)
+
+    def change_passphrase(self) -> None:
+        """Change the passphrase of the open encrypted SQLCipher database."""
+        db = self.ctx.db
+        if not isinstance(db, Database) or not db.is_encrypted or db.path is None:
+            return
+        if not self._commit_first(ui_text("Change Passphrase...")):
+            return
+        dialog = SetPasswordDialog(ui_text("Change Passphrase..."), show_compat=False, parent=self)
+        if not dialog.exec():
+            return
+        try:
+            db.rekey(dialog.passphrase)
+        except DatabaseError as exc:
+            self._error(ui_text("Change Passphrase..."), exc)
+            return
+        if get_saved_passphrase(db.path) is not None:
+            save_passphrase(db.path, dialog.passphrase, db.cipher_compat)
+        QMessageBox.information(self, ui_text("Change Passphrase..."), ui_text("Passphrase changed."))
+
+    def export_decrypted_copy(self) -> None:
+        """Save an unencrypted SQLite copy of the open encrypted database."""
+        db = self.ctx.db
+        if not isinstance(db, Database) or not db.is_encrypted or db.path is None:
+            return
+        if not self._commit_first(ui_text("Export Unencrypted Copy...")):
+            return
+        suggestion = str(db.path.with_name(f"{db.path.stem}_plain{db.path.suffix}"))
+        target, _ = QFileDialog.getSaveFileName(self, ui_text("Export Unencrypted Copy..."), suggestion, DB_FILTER)
+        if not target:
+            return
+        try:
+            db.decrypt_to(target)
+        except DatabaseError as exc:
+            self._error(ui_text("Export Unencrypted Copy..."), exc)
+            return
+        QMessageBox.information(self, ui_text("Export Unencrypted Copy..."), ui_text("Unencrypted copy created."))
+
+    def forget_saved_passphrase(self) -> None:
+        """Delete any saved passphrase for the open SQLite file from the system vault."""
+        db = self.ctx.db
+        if isinstance(db, Database) and db.path is not None:
+            forget_passphrase(db.path)
+            self.statusBar().showMessage(ui_text("Saved passphrase removed."), 4000)
 
     def _after_open(self, path: str | None) -> None:
         self.cloud.reset()
