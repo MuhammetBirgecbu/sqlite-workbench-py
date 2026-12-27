@@ -34,6 +34,7 @@ from sqlite_workbench.core.remote import RemoteDatabase, is_remote_write_sql, re
 from sqlite_workbench.core.sqlutils import Statement, first_keyword, split_statements, statement_at
 from sqlite_workbench.models.result_model import ResultModel
 from sqlite_workbench.ui.context import AppContext
+from sqlite_workbench.ui.dialogs.join_dialog import JoinDialog
 from sqlite_workbench.ui.sql_editor import SqlEditor
 
 _SCHEMA_KEYWORDS = {"CREATE", "DROP", "ALTER"}
@@ -54,6 +55,7 @@ class SqlTab(QWidget):
         self._build_ui()
         self.new_tab()
         ctx.schema_changed.connect(self._update_completion)
+        ctx.schema_changed.connect(self._update_actions)
         ctx.state_changed.connect(self._update_actions)
         self._update_actions()
 
@@ -103,6 +105,9 @@ class SqlTab(QWidget):
         toolbar.addAction(self.execute_line_action)
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         toolbar.addAction(ui_text("Query plan"), self.explain)
+        self.join_action = QAction(ui_text("Join Tables..."), self)
+        self.join_action.triggered.connect(self.open_join_builder)
+        toolbar.addAction(self.join_action)
         toolbar.addAction(ui_text("Export results"), self.export_results)
 
         self.editor_tabs = QTabWidget()
@@ -144,6 +149,26 @@ class SqlTab(QWidget):
         ready = self.ctx.db.is_open and not self.ctx.sql_running
         self.execute_all_action.setEnabled(ready)
         self.execute_line_action.setEnabled(ready)
+        has_tables = bool(self.ctx.schema and (self.ctx.schema.tables or self.ctx.schema.views))
+        self.join_action.setEnabled(ready and has_tables)
+
+    def open_join_builder(self) -> None:
+        """Open the visual multi-table JOIN builder and insert/run the resulting SQL."""
+        if not self.ctx.db.is_open or self.ctx.schema is None:
+            return
+        dialog = JoinDialog(self.ctx.schema, dialect=self.ctx.db.dialect, parent=self)
+        if not dialog.exec():
+            return
+        sql = dialog.generated_sql()
+        if not sql:
+            return
+        editor = self.current_editor()
+        if editor.toPlainText().strip():
+            editor = self.new_tab(sql, title="JOIN")
+        else:
+            editor.setPlainText(sql)
+        if dialog.run_immediately:
+            self.execute_all()
 
     def _update_completion(self) -> None:
         tables = self.ctx.table_and_view_names()

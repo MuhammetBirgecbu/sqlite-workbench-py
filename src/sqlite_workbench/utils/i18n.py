@@ -341,7 +341,20 @@ TR = {
     "Schema": "Şema",
     "Database ready. Create a table or run CREATE TABLE in the SQL tab.": "Veritabanı hazır. Bir tablo oluşturun veya SQL sekmesinde CREATE TABLE çalıştırın.",
     "This database is empty and read-only.": "Bu veritabanı boş ve salt okunur.",
-    "Create a .db file or open an existing SQLite database.": "Yeni bir .db dosyası oluşturun veya mevcut bir veritabanını açın."
+    "Create a .db file or open an existing SQLite database.": "Yeni bir .db dosyası oluşturun veya mevcut bir veritabanını açın.",
+    "Join Tables": "Tablo Birleştir (JOIN)",
+    "Join Tables...": "Tablo Birleştir...",
+    "Base table:": "Ana tablo:",
+    "Add join": "JOIN ekle",
+    "Remove join": "JOIN kaldır",
+    "Alias (optional)": "Takma ad (isteğe bağlı)",
+    "Columns:": "Sütunlar:",
+    "Select all": "Tümünü seç",
+    "Clear": "Temizle",
+    "SQL preview:": "SQL önizleme:",
+    "Insert into SQL": "SQL'e aktar",
+    "Run": "Çalıştır",
+    "Limit:": "Limit:"
 }
 
 _language = "en"
