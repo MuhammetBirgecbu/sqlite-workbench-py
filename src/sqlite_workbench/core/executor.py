@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -10,6 +9,7 @@ from typing import Any
 
 from sqlite_workbench.core.connection import DatabaseLike
 from sqlite_workbench.core.database import SOURCE_USER, DatabaseError
+from sqlite_workbench.core.encryption import SQLITE_ERRORS
 from sqlite_workbench.core.sqlutils import Statement, split_statements
 
 
@@ -62,7 +62,7 @@ def execute_statement(db: DatabaseLike, statement: Statement, max_rows: int | No
                 cursor.close()
         else:
             result.rows_affected = cursor.rowcount
-    except (DatabaseError, sqlite3.Error, OverflowError) as exc:
+    except (DatabaseError, *SQLITE_ERRORS, OverflowError) as exc:
         result.error = str(exc)
     result.elapsed_ms = (time.perf_counter() - start) * 1000.0
     return result

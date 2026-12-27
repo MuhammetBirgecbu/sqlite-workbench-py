@@ -354,7 +354,27 @@ TR = {
     "SQL preview:": "SQL önizleme:",
     "Insert into SQL": "SQL'e aktar",
     "Run": "Çalıştır",
-    "Limit:": "Limit:"
+    "Limit:": "Limit:",
+    "Unlock Encrypted Database": "Şifreli veritabanını aç",
+    "Enter the passphrase for {}:": "{} dosyası için şifre girin:",
+    "Show": "Göster",
+    "Hide": "Gizle",
+    "Format:": "Sürüm:",
+    "SQLCipher 4 (default)": "SQLCipher 4 (varsayılan)",
+    "Remember passphrase (system vault)": "Şifreyi hatırla (sistem kasası)",
+    "New password:": "Yeni şifre:",
+    "Confirm password:": "Şifreyi onayla:",
+    "Passphrase cannot be empty.": "Şifre boş olamaz.",
+    "Passphrases do not match.": "Şifreler eşleşmiyor.",
+    "Wrong passphrase or SQLCipher version.": "Şifre veya SQLCipher sürümü yanlış.",
+    "Encrypt Database...": "Veritabanını şifrele...",
+    "Change Passphrase...": "Şifreleme parolasını değiştir...",
+    "Export Unencrypted Copy...": "Şifresiz kopya olarak dışa aktar...",
+    "Forget Saved Passphrase": "Kayıtlı veritabanı şifresini unut",
+    "Encrypted copy created. Open it now?": "Şifreli kopya oluşturuldu. Şimdi açılsın mı?",
+    "Passphrase changed.": "Şifre değiştirildi.",
+    "Unencrypted copy created.": "Şifresiz kopya oluşturuldu.",
+    "Saved passphrase removed.": "Kayıtlı şifre silindi."
 }
 
 _language = "en"
