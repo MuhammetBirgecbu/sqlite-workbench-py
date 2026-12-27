@@ -197,4 +197,10 @@ Uygulama mantığını, PySide6 arayüzünü, SQLite erişimini ve Matplotlib gr
 
 **Python Programlama · 2026–2027 Güz**
 
-Muhammet Birge, Mustafa Uysal, Mirza German, İlknur Alpnar ve Egehan
+| Ekip üyesi | Yaptıkları |
+|---|---|
+| Muhammet Birge | Projeyi yürüttü; arayüzü ve programın büyük kısmını yaptı |
+| Egehan Hatipoğlu | Normal SQLite ile karşılaştırdı, eksikleri belirledi, kendi bilgisayarında test etti; şifreleme fikrini önerdi |
+| Mustafa Uysal | Grubun koordinasyonunu yaptı; test etti ve fikir verdi |
+| Mirza German | Büyük tablo performansı, PostgreSQL / MySQL / MariaDB bağlantıları, SQLCipher ile şifreleme |
+| İlknur Alpnar | Tablo birleştirme (JOIN) aracı |
