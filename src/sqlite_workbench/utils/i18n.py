@@ -353,6 +353,8 @@ TR = {
     "Clear": "Temizle",
     "SQL preview:": "SQL önizleme:",
     "Insert into SQL": "SQL'e aktar",
+    "The name {} is used twice. Enter another alias.": "{} adı iki kez kullanılıyor. Başka bir takma ad yazın.",
+    "Choose the columns that link {} to the other tables.": "{} tablosunu diğerlerine bağlayan sütunları seçin.",
     "Run": "Çalıştır",
     "Limit:": "Limit:",
     "Unlock Encrypted Database": "Şifreli veritabanını aç",

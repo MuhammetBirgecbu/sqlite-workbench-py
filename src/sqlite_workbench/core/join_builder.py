@@ -21,6 +21,8 @@ class JoinClause:
     join_type: str = "INNER JOIN"
     left_table: str = ""
     alias: str | None = None
+    # Further (left_column, right_column) pairs of a multi-column key.
+    more_columns: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -53,45 +55,35 @@ def _pk_columns(schema: Schema, table_name: str) -> list[str]:
     return [col.name for col in pks]
 
 
-def suggest_join_pairs(
+def suggest_joins(
     schema: Schema,
     left_tables: Sequence[str],
     right_table: str,
-) -> list[tuple[str, str, str]]:
-    """Return ``(left_table, left_column, right_column)`` pairs from foreign keys.
+) -> list[tuple[str, tuple[tuple[str, str], ...]]]:
+    """Return ``(left_table, ((left_column, right_column), ...))`` for every foreign key.
 
     Checks both directions: ``right_table -> left_table`` and ``left_table -> right_table``.
+    A key with several columns stays together: joining on a part of it matches wrong rows.
     """
-    suggestions: list[tuple[str, str, str]] = []
-    seen: set[tuple[str, str, str]] = set()
-    left_lookup = {name.lower(): name for name in left_tables}
+    suggestions: list[tuple[str, tuple[tuple[str, str], ...]]] = []
 
-    def _add(left_tbl: str, left_col: str, right_col: str) -> None:
-        item = (left_tbl, left_col, right_col)
-        if item not in seen:
-            seen.add(item)
+    def _add(left_table: str, left_columns: list[str], right_columns: list[str]) -> None:
+        item = (left_table, tuple(zip(left_columns, right_columns)))
+        if left_columns and len(left_columns) == len(right_columns) and item not in suggestions:
             suggestions.append(item)
 
+    left_lookup = {name.lower(): name for name in left_tables}
     right_obj = schema.find(right_table)
-    if right_obj is not None:
-        for fk in right_obj.foreign_keys:
-            target = left_lookup.get(fk.table.lower())
-            if target is None:
-                continue
-            to_cols = fk.to_columns or _pk_columns(schema, target)
-            for from_col, to_col in zip(fk.from_columns, to_cols):
-                _add(target, to_col, from_col)
+    for fk in right_obj.foreign_keys if right_obj is not None else ():
+        target = left_lookup.get(fk.table.lower())
+        if target is not None:
+            _add(target, fk.to_columns or _pk_columns(schema, target), fk.from_columns)
 
     for left_name in left_tables:
         left_obj = schema.find(left_name)
-        if left_obj is None:
-            continue
-        for fk in left_obj.foreign_keys:
-            if fk.table.lower() != right_table.lower():
-                continue
-            to_cols = fk.to_columns or _pk_columns(schema, right_table)
-            for from_col, to_col in zip(fk.from_columns, to_cols):
-                _add(left_name, from_col, to_col)
+        for fk in left_obj.foreign_keys if left_obj is not None else ():
+            if fk.table.lower() == right_table.lower():
+                _add(left_name, fk.from_columns, fk.to_columns or _pk_columns(schema, right_table))
 
     return suggestions
 
@@ -139,10 +131,11 @@ def build_join_sql(spec: JoinSpec, dialect: Dialect = SQLITE_DIALECT) -> str:
         if right_alias:
             target_sql += f" AS {dialect.quote_identifier(right_alias)}"
 
-        on_sql = (
-            f"{dialect.quote_identifier(left_ref)}.{dialect.quote_identifier(left_col)}"
+        on_sql = " AND ".join(
+            f"{dialect.quote_identifier(left_ref)}.{dialect.quote_identifier(left)}"
             f" = "
-            f"{dialect.quote_identifier(right_ref)}.{dialect.quote_identifier(right_col)}"
+            f"{dialect.quote_identifier(right_ref)}.{dialect.quote_identifier(right)}"
+            for left, right in ((left_col, right_col), *clause.more_columns)
         )
         join_lines.append(f"{join_type} {target_sql} ON {on_sql}")
 

@@ -12,7 +12,7 @@ from sqlite_workbench.core.join_builder import (
     JoinSpec,
     SelectedColumn,
     build_join_sql,
-    suggest_join_pairs,
+    suggest_joins,
 )
 from sqlite_workbench.core.schema import Column, ForeignKey, Schema, SchemaObject
 
@@ -138,11 +138,17 @@ def test_validation_errors() -> None:
         build_join_sql(JoinSpec(from_table="a", columns=[SelectedColumn("ghost", "id")]))
 
 
-def test_suggest_join_pairs_both_directions_and_pk_fallback() -> None:
+def test_suggest_joins_both_directions_and_pk_fallback() -> None:
     schema = _sample_schema()
     # sales -> books (books has empty to_columns in sales FK, falls back to books PK 'id')
-    assert suggest_join_pairs(schema, ["sales"], "books") == [("sales", "book_id", "id")]
+    assert suggest_joins(schema, ["sales"], "books") == [("sales", (("book_id", "id"),))]
     # reverse direction: books -> sales
-    assert suggest_join_pairs(schema, ["books"], "sales") == [("books", "id", "book_id")]
+    assert suggest_joins(schema, ["books"], "sales") == [("books", (("id", "book_id"),))]
     # 3rd table added to [sales, books]
-    assert suggest_join_pairs(schema, ["sales", "books"], "authors") == [("books", "author_id", "id")]
+    assert suggest_joins(schema, ["sales", "books"], "authors") == [("books", (("author_id", "id"),))]
+
+
+def test_multi_column_key_joins_on_every_column() -> None:
+    clause = JoinClause("kurs", "donem", "donem", more_columns=(("kod", "kod"),))
+    sql = build_join_sql(JoinSpec(from_table="kayit", joins=[clause]))
+    assert 'ON "kayit"."donem" = "kurs"."donem" AND "kayit"."kod" = "kurs"."kod"' in sql
