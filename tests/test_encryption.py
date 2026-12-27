@@ -17,10 +17,16 @@ from PySide6.QtWidgets import QApplication, QDialog
 from sqlite_workbench.core import cloud
 from sqlite_workbench.core.database import (
     Database,
+    DatabaseError,
     EncryptionRequiredError,
     InvalidPassphraseError,
 )
-from sqlite_workbench.core.encryption import is_encrypted_file, mask_sensitive_sql
+from sqlite_workbench.core.encryption import (
+    connect_sqlcipher,
+    is_encrypted_file,
+    mask_sensitive_sql,
+)
+from sqlite_workbench.core.executor import execute_script
 from sqlite_workbench.ui.main_window import MainWindow
 from sqlite_workbench.utils.settings import Settings
 
@@ -191,6 +197,159 @@ def test_main_window_prompts_unlock_dialog_for_encrypted_db(tmp_path: Path, monk
         assert win.actions["change_password"].isEnabled()
         assert win.actions["decrypt_db"].isEnabled()
         assert not win.actions["encrypt_db"].isEnabled()
+    finally:
+        win.ctx.worker.shutdown()
+        win.ctx.db.close()
+        win.deleteLater()
+        app.processEvents()
+
+
+@pytest.fixture
+def secret(tmp_path: Path) -> Path:
+    """An encrypted database whose plain source carries version numbers and a rowid gap."""
+    plain, enc = tmp_path / "duz.db", tmp_path / "gizli.db"
+    _create_plain_db(plain)
+    db = Database()
+    db.open(plain)
+    for sql in ("PRAGMA user_version = 7", "PRAGMA application_id = 4242"):
+        db.connection.execute(sql)
+    db.encrypt_to(enc, "Parola1")
+    db.close()
+    return enc
+
+
+def _versions(db: Database) -> tuple:
+    return db.query_value("PRAGMA user_version"), db.query_value("PRAGMA application_id")
+
+
+def test_copies_keep_version_numbers_and_backup_is_exact(secret: Path, tmp_path: Path) -> None:
+    db = Database()
+    db.open(secret, passphrase="Parola1")
+    assert _versions(db) == (7, 4242)
+    db.execute("CREATE TABLE satir (ad TEXT)")
+    db.execute("INSERT INTO satir (rowid, ad) VALUES (5, 'a'), (9, 'b')")
+    db.commit()
+    db.backup(tmp_path / "yedek.db")
+    db.decrypt_to(tmp_path / "acik.db")
+    db.close()
+    db.open(tmp_path / "yedek.db", passphrase="Parola1")
+    assert _versions(db) == (7, 4242)
+    assert db.query("SELECT rowid, ad FROM satir") == [(5, "a"), (9, "b")]
+    db.close()
+    db.open(tmp_path / "acik.db")
+    assert _versions(db) == (7, 4242)
+    db.close()
+
+
+@pytest.mark.parametrize("sql", [
+    "PRAGMA key('Gizli')", 'PRAGMA rekey("Gizli")', "PRAGMA /* x */ main.key = 'Gizli'", "PRAGMA hexkey = 'Gizli'",
+    "ATTACH DATABASE 'a.db' AS b KEY 'Gizli'", "SELECT 1; attach 'a.db' as b key 'Gizli'; SELECT 2",
+])
+def test_passphrase_never_reaches_the_log(sql: str) -> None:
+    masked = mask_sensitive_sql(sql)
+    assert "Gizli" not in masked and "'***'" in masked
+
+
+def test_masking_leaves_ordinary_statements_alone() -> None:
+    for sql in ("SELECT key FROM t WHERE key = 'a'", "PRAGMA foreign_key_list('t')",
+                "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT DEFAULT 'x')"):
+        assert mask_sensitive_sql(sql) == sql
+
+
+def test_locked_file_is_not_reported_as_a_wrong_passphrase(secret: Path, monkeypatch) -> None:
+    monkeypatch.setattr(cloud, "LOCK_WAIT", 0.2)
+    other = connect_sqlcipher(secret, "Parola1")
+    other.execute("BEGIN EXCLUSIVE")
+    try:
+        with pytest.raises(DatabaseError, match="locked") as caught:
+            Database().open(secret, passphrase="Parola1")
+        assert not isinstance(caught.value, InvalidPassphraseError)
+        with pytest.raises(cloud.CloudError, match="busy"):
+            with cloud.snapshot(secret, passphrase="Parola1"):
+                pass
+    finally:
+        other.close()
+
+
+def test_wrong_passphrase_keeps_the_open_database(secret: Path, tmp_path: Path) -> None:
+    db = Database()
+    db.open(tmp_path / "duz.db")
+    with pytest.raises(InvalidPassphraseError):
+        db.open(secret, passphrase="yanlis")
+    assert db.is_open and not db.is_encrypted
+    assert db.query_value("SELECT count(*) FROM notes") == 1
+    db.close()
+
+
+def test_other_files_are_not_mistaken_for_encrypted_ones(tmp_path: Path) -> None:
+    picture = tmp_path / "resim.db"
+    picture.write_bytes(b"\x89PNG\r\n" + b"abc" * 50)
+    assert not is_encrypted_file(picture)
+    with pytest.raises(DatabaseError) as caught:
+        Database().open(picture)
+    assert not isinstance(caught.value, EncryptionRequiredError)
+
+
+def test_small_sqlcipher3_file_is_recognised(tmp_path: Path) -> None:
+    plain, enc = tmp_path / "k.db", tmp_path / "k3.db"
+    _create_plain_db(plain)
+    db = Database()
+    db.open(plain)
+    db.encrypt_to(enc, "Parola1", compat=3)
+    db.close()
+    assert enc.stat().st_size < 4096  # the restore check used to require at least 4096 bytes
+    assert is_encrypted_file(enc)
+
+
+def test_stopping_while_rows_are_read_is_a_normal_error(secret: Path) -> None:
+    db = Database()
+    db.open(secret, passphrase="Parola1")
+    calls = []
+    db.connection.set_progress_handler(lambda: calls.append(1) or len(calls) > 200, 100)
+    endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n"
+    assert [r.error for r in execute_script(db, endless)] == ["interrupted"]
+    db.connection.set_progress_handler(None, 0)
+    db.close()
+
+
+def test_exports_never_replace_a_file(secret: Path, tmp_path: Path) -> None:
+    keep = tmp_path / "onemli.db"
+    keep.write_text("dokunma")
+    db = Database()
+    db.open(secret, passphrase="Parola1")
+    for export in (db.backup, db.decrypt_to):
+        with pytest.raises(DatabaseError, match="already exists"):
+            export(keep)
+    assert keep.read_text() == "dokunma"
+    db.close()
+
+
+@pytest.mark.parametrize("answers, opened", [(["yanlis", "Parola1"], True), (["yanlis", None], False)])
+def test_window_asks_again_and_cancel_keeps_the_current_file(
+    secret: Path, tmp_path: Path, monkeypatch, answers, opened,
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    settings = Settings(QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat))
+    win = MainWindow(settings)
+    errors = []
+
+    class _Unlock:
+        remember = False
+
+        def __init__(self, filename, *, error=None, compat=4, parent=None):
+            errors.append(error)
+            self.passphrase, self.cipher_compat = answers.pop(0), compat
+
+        def exec(self):
+            return self.passphrase is not None
+
+    monkeypatch.setattr("sqlite_workbench.ui.main_window.get_saved_passphrase", lambda _p: None)
+    monkeypatch.setattr("sqlite_workbench.ui.main_window.UnlockDialog", _Unlock)
+    try:
+        assert win.open_database(str(tmp_path / "duz.db"))
+        assert win.open_database(str(secret)) is opened
+        assert errors[0] is None and errors[1]
+        assert win.ctx.db.is_open and win.ctx.sqlite_db.is_encrypted is opened
     finally:
         win.ctx.worker.shutdown()
         win.ctx.db.close()

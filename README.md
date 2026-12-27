@@ -2,7 +2,7 @@
 
 # SQLite Workbench
 
-**[Windows için indir · 0.4.0 ZIP](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases/download/v0.4.0/SQLiteWorkbench-0.4.0-Windows.zip)** · [Windows sürümleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases) · [Tema](#tema)
+**[Windows için indir · 0.4.4 ZIP](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases/download/v0.4.4/SQLiteWorkbench-0.4.4-Windows.zip)** · [Windows sürümleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/releases) · [Tema](#tema)
 
 [![Windows ve Linux testleri](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/MuhammetBirgecbu/sqlite-workbench-py/actions/workflows/tests.yml) · [MIT lisansı](LICENSE) · [Örnek sorgular](examples/sunum.sql)
 
@@ -11,6 +11,14 @@ SQLite Workbench, SQLite dosyalarını açmak, tablo tasarlamak ve kayıtları d
 Örnek kitapçı veritabanında bir kitabı yazarına bağlayabilir, değişiklikleri kaydetmeden önce geri alabilir ve aylık satışları SQL sorgusundan grafiğe dönüştürebilirsiniz.
 
 ![Koyu temada SQL sorgusu ve aylık gelir grafiği](docs/screenshots/sql.png)
+
+## 0.4.4 sürümündeki yenilikler
+
+- **Tabloları birleştirme (İlknur):** *SQL çalıştır* sekmesindeki **Tablo Birleştir…** ile sorgu yazmadan JOIN oluşturun. Bağlantılar yabancı anahtarlardan önerilir, sorgu yazılırken canlı önizlenir. Aralarında yabancı anahtar olmayan tablolarda sütunları siz seçersiniz.
+- **Şifreli veritabanları (Mirza):** SQLCipher 4 ve 3 dosyalarını açın, şifreleyin, parolasını değiştirin. [Ayrıntılar](#şifreli-sqlite-veritabanları-sqlcipher)
+- **Donmalar giderildi.** Büyük tabloları açmak, sıralamak ve aramak pencereyi kilitlemez. Grafik yalnızca paneli görünürken çizilir.
+- **Uzak bağlantılar** pencereyi dondurmaz ve bütün satırlar görünür. `SQL_ASCII` kodlamalı PostgreSQL veritabanları okunur; bağlantı formunda alışılmış kullanıcı adı (`postgres`, `root`) hazır gelir.
+- **Veri güvenliği:** CSV aktarımı `00123` gibi değerleri korur. Yarıda kalan SQL dökümü eski dosyayı bozmaz. Yanlış şifre, bozuk dosya veya başarısız bağlantı açık veritabanını kapatmaz.
 
 ## 0.4.0 · Google Drive ve Gmail
 
@@ -25,7 +33,7 @@ SQLite Workbench, SQLite dosyalarını açmak, tablo tasarlamak ve kayıtları d
 
 ### Windows paketi
 
-1. Sürümler sayfasında `SQLiteWorkbench-0.4.0-Windows.zip` dosyasını seçin veya size verilen 0.4.0 ZIP paketini kullanın. GitHub’daki **Code → Download ZIP** seçeneği yalnızca kaynak kodunu indirir.
+1. Sürümler sayfasında `SQLiteWorkbench-0.4.4-Windows.zip` dosyasını seçin veya size verilen 0.4.4 ZIP paketini kullanın. GitHub’daki **Code → Download ZIP** seçeneği yalnızca kaynak kodunu indirir.
 2. ZIP dosyasına sağ tıklayıp **Tümünü ayıkla** seçeneğini kullanın. Python kurmanız gerekmez.
 3. Çıkan `SQLiteWorkbench` klasöründe `SQLiteWorkbench.exe` dosyasına çift tıklayın. `_internal` klasörünü EXE ile birlikte tutun.
 4. **Proje aç** ile `Kitapci.swproj` dosyasını seçin. İlk sekmede **F5** ile aylık gelir grafiğini oluşturun. Bu proje örneği salt okunur açar.
@@ -143,9 +151,10 @@ python -m pytest -m remote -v
 
 DB Browser for SQLite (SQLCipher) ile uyumlu AES-256 şifreli `.db` dosyaları desteklenir (**SQLCipher 4** ve **SQLCipher 3**):
 
+- **Şifreleme yeni bir dosya oluşturur.** Şifresiz asıl dosya yerinde kalır; artık gerekmiyorsa kendiniz silin. **Unutulan parola geri getirilemez.**
 - **Otomatik açılış:** Şifreli bir `.db` dosyası seçildiğinde şifre ve SQLCipher sürümü sorulur; isteğe bağlı **Şifreyi hatırla** seçeneği şifreyi `keyring` sistem kasasında saklar.
 - **Araçlar menüsü:** *Veritabanını şifrele…*, *Şifreleme parolasını değiştir…* (`PRAGMA rekey`), *Şifresiz kopya olarak dışa aktar…* ve *Kayıtlı veritabanı şifresini unut*.
-- **Güvenlik:** `PRAGMA key` ve `PRAGMA rekey` ifadeleri **SQL Günlüğü**'nde otomatik olarak `'***'` şeklinde maskelenir. Google Drive / Gmail yedekleri de şifre çözülmeden şifreli ZIP olarak alınır.
+- **Güvenlik:** `PRAGMA key` ve `PRAGMA rekey` ile `ATTACH … KEY` ifadelerindeki parola **SQL Günlüğü**'nde `'***'` olarak görünür. Google Drive / Gmail yedekleri de şifre çözülmeden şifreli ZIP olarak alınır.
 
 ## Kullanım sınırları ve veri güvenliği
 
