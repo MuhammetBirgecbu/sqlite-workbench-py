@@ -18,6 +18,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlparse
 
+from sqlite_workbench.core.encryption import (
+    SQLITE_ERRORS,
+    connect_sqlcipher,
+    copy_encrypted,
+    is_busy,
+    is_encrypted_file,
+)
+
 SERVICE = "SQLiteWorkbench.Google"
 DRIVE = "https://www.googleapis.com/auth/drive.file"
 MAIL = "https://www.googleapis.com/auth/gmail.send"
@@ -28,6 +36,10 @@ TIMEOUT = (7, 35)
 INTERVALS = (15, 30, 60)
 # Leave room for MIME encoding before sending through the Gmail API.
 MAIL_LIMIT = 17 * 1024 * 1024
+# Seconds a snapshot may take in total, and how long it waits for a locked database.
+SNAPSHOT_LIMIT = 120
+LOCK_WAIT = 20
+SQLITE_OK, SQLITE_DONE = 0, 101  # sqlite3 exports these names only from Python 3.11
 
 
 class CloudError(Exception):
@@ -66,21 +78,43 @@ def database_key(path: Path) -> str:
 
 
 @contextmanager
-def snapshot(path: Path):
-    """Read committed pages (including WAL) via a separate, read-only connection."""
+def snapshot(path: Path, *, passphrase: str | None = None, cipher_compat: int = 4):
+    """Read committed pages (including WAL) via a separate, read-only connection.
+
+    With a ``passphrase`` the pages are copied from one encrypted file to another
+    with the same key, so plaintext is never written to disk.
+    """
     with TemporaryDirectory(prefix="workbench-") as tmp:
         target = Path(tmp) / "snapshot.db"
-        deadline = time.monotonic() + 120
+        started = last_copied = time.monotonic()
 
         def progress(status, remaining, total):
-            if remaining and time.monotonic() > deadline:
+            # A locked source reports SQLITE_BUSY with remaining=0 and is retried forever,
+            # so only SQLITE_DONE means that nothing is left to do.
+            nonlocal last_copied
+            if status == SQLITE_DONE:
+                return
+            now = time.monotonic()
+            if status == SQLITE_OK:
+                last_copied = now
+            elif now - last_copied > LOCK_WAIT:
+                raise CloudError("busy")
+            if now - started > SNAPSHOT_LIMIT:
                 raise CloudError("snapshot")
 
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True,
-                                     timeout=4)) as source, closing(sqlite3.connect(target)) as dest:
-            source.backup(dest, pages=512, progress=progress)
-            if dest.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
-                raise CloudError("snapshot")
+        if passphrase is None:
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True,
+                                         timeout=1)) as source, closing(sqlite3.connect(target)) as dest:
+                source.backup(dest, pages=512, progress=progress)
+                if dest.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+                    raise CloudError("snapshot")
+        else:
+            try:
+                source = connect_sqlcipher(path, passphrase, read_only=True, compat=cipher_compat)
+            except SQLITE_ERRORS as exc:
+                raise CloudError("busy" if is_busy(exc) else "snapshot") from exc
+            with closing(source):
+                copy_encrypted(source, target, passphrase, compat=cipher_compat, progress=progress)
         archive = Path(tmp) / "backup.zip"
         with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=3) as output:
             output.write(target, path.name)
@@ -244,8 +278,15 @@ def send_mail(http, account: Account, path: Path, archive: Path, session: Sessio
     return result["id"]
 
 
-def backup(account: Account, path: Path, session: Session | None = None):
-    with snapshot(path) as archive, connect(account) as http:
+def backup(
+    account: Account,
+    path: Path,
+    session: Session | None = None,
+    *,
+    passphrase: str | None = None,
+    cipher_compat: int = 4,
+):
+    with snapshot(path, passphrase=passphrase, cipher_compat=cipher_compat) as archive, connect(account) as http:
         if session:
             return send_mail(http, account, path, archive, session)
         return upload(http, path, archive)
@@ -255,6 +296,8 @@ def download(account: Account, file_id: str, destination: Path):
     """Restore to a new file only. Never extract an untrusted ZIP path."""
     if not file_id.replace("-", "").replace("_", "").isalnum():
         raise CloudError("snapshot")
+    if destination.exists():
+        raise FileExistsError(destination)
     with connect(account) as http, TemporaryDirectory() as tmp:
         archive = Path(tmp) / "backup.zip"
         with http.get(FILES + "/" + file_id, params={"alt": "media"}, stream=True,
@@ -269,12 +312,15 @@ def download(account: Account, file_id: str, destination: Path):
                 raise CloudError("snapshot")
             db = Path(tmp) / "restored.db"
             with z.open(z.infolist()[0]) as source, db.open("xb") as output:
-                if source.read(16) != b"SQLite format 3\x00":
-                    raise CloudError("snapshot")
-                output.write(b"SQLite format 3\x00")
+                header = source.read(16)
+                is_plain = header == b"SQLite format 3\x00"
+                output.write(header)
                 shutil.copyfileobj(source, output)
-        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
-            if conn.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
-                raise CloudError("snapshot")
+        if is_plain:
+            with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+                if conn.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+                    raise CloudError("snapshot")
+        elif not is_encrypted_file(db):
+            raise CloudError("snapshot")
         with db.open("rb") as source, destination.open("xb") as output:
             shutil.copyfileobj(source, output)

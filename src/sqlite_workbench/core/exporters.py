@@ -265,7 +265,7 @@ def export_sql(db: Database, path: str | Path, tables: list[str] | None = None,
                keep_old_schema: bool = False) -> int:
     """Write an SQL dump to ``path`` and return the number of lines written."""
     count = 0
-    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+    with atomic_text(path, newline="\n") as handle:
         for line in iter_sql_dump(db, tables, include_schema, include_data, keep_old_schema):
             handle.write(line + "\n")
             count += 1

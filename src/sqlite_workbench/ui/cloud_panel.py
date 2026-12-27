@@ -131,6 +131,8 @@ class CloudPanel(QObject):
             "permissions": ("Google izinlerini ve etkin API’leri kontrol edin.", "Check Google permissions and enabled APIs."),
             "identity": ("Google oturumunu yeniden açın.", "Please sign in again."),
             "snapshot": ("SQLite yedeği doğrulanamadı.", "SQLite backup could not be verified."),
+            "busy": ("Veritabanı başka bir işlem tarafından kilitli. Birazdan tekrar deneyin.",
+                     "The database is locked by another operation. Try again shortly."),
             "shared": ("Paylaşılan Drive klasörüne veya dosyasına yükleme durduruldu.",
                        "Upload blocked because the Drive folder or file is shared."),
             "large": ("ZIP 17 MB sınırını aştı. Drive yedeğini kullanın.",
@@ -324,7 +326,14 @@ class CloudPanel(QObject):
         self.reset()
 
     def restore(self, file_id):
-        filename, _ = QFileDialog.getSaveFileName(self.window, "SQLite Workbench", "restored.db", "SQLite (*.db)")
+        filename = "restored.db"
+        while True:
+            # An existing file is never replaced, so Windows must not offer to do that.
+            filename, _ = QFileDialog.getSaveFileName(self.window, "SQLite Workbench", filename, "SQLite (*.db)",
+                                                      options=QFileDialog.Option.DontConfirmOverwrite)
+            if not filename or not Path(filename).exists():
+                break
+            QMessageBox.warning(self.window, "Drive", self.error_text("exists"))
         if filename:
             def done(_, error):
                 if error:
@@ -362,7 +371,12 @@ class CloudPanel(QObject):
             self.status(self.t("Drive yedeği hazır · ", "Drive backup ready · ") + path.name)
 
         self.timer.stop()
-        self.run(partial(cloud.backup, self.account, path), done)
+        sq = self.window.ctx.sqlite_db
+        if sq.is_encrypted:
+            task = partial(cloud.backup, self.account, path, passphrase=sq._passphrase, cipher_compat=sq.cipher_compat)
+        else:
+            task = partial(cloud.backup, self.account, path)
+        self.run(task, done)
 
     def confirm_exit(self):
         """Called only after the local editors and transactions have been resolved."""
@@ -382,11 +396,20 @@ class CloudPanel(QObject):
             return True
         if answer != buttons.Yes:
             return False
+        # "Discard" was chosen just before. The open transaction may lock the file for the
+        # backup, and its rows must not survive if sending fails and the app stays open.
+        if self.window.ctx.db.has_unsaved_changes and not self.window.discard_changes():
+            return False
         self.closing = True
         self.timer.stop()
         self.window.setEnabled(False)
         self.status(self.t("Gmail yedeği gönderiliyor…", "Sending Gmail backup…"))
-        self.run(partial(cloud.backup, self.account, path, summary), self.sent)
+        sq = self.window.ctx.sqlite_db
+        if sq.is_encrypted:
+            task = partial(cloud.backup, self.account, path, summary, passphrase=sq._passphrase, cipher_compat=sq.cipher_compat)
+        else:
+            task = partial(cloud.backup, self.account, path, summary)
+        self.run(task, self.sent)
         return False
 
     def sent(self, _, error):

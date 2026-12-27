@@ -20,6 +20,43 @@ _FK_ACTIONS: dict[str, str] = {
 }
 
 
+def _use_raw_text(conn: Any) -> None:
+    """Exchange text with a ``SQL_ASCII`` database as UTF-8, decoded on our side.
+
+    Such a database stores whatever bytes it was given and psycopg returns them
+    as ``bytes``, table names included. Asking the server for UTF-8 instead makes
+    it reject a whole query because of one old Windows-1254 value, so bytes that
+    are not UTF-8 are shown as ``\\xNN``.
+    """
+    from psycopg import Cursor
+    from psycopg.adapt import Loader
+
+    def decode(data: Any) -> str:
+        return bytes(data).decode("utf-8", "backslashreplace")
+
+    class RawTextLoader(Loader):
+        def load(self, data: Any) -> str:
+            return decode(data)
+
+    class RawTextCursor(Cursor):
+        def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
+            return super().execute(query.encode() if isinstance(query, str) else query, params, **options)
+
+        @property
+        def description(self) -> list[tuple] | None:
+            result = self.pgresult
+            if result is None or not result.nfields:
+                return None
+            return [(decode(result.fname(i) or b""), result.ftype(i), None, None, None, None, None)
+                    for i in range(result.nfields)]
+
+    conn.execute("SET client_encoding TO SQL_ASCII")
+    for type_name in ("text", "varchar", "bpchar", "name"):
+        conn.adapters.register_loader(type_name, RawTextLoader)
+    conn.adapters.register_loader(0, RawTextLoader)  # types psycopg does not know
+    conn.cursor_factory = RawTextCursor
+
+
 class PostgresDriver(Driver):
     """Driver for PostgreSQL servers using ``psycopg`` in autocommit mode."""
 
@@ -52,6 +89,8 @@ class PostgresDriver(Driver):
             autocommit=True,
         )
         try:
+            if conn.info.parameter_status("server_encoding") == "SQL_ASCII":
+                _use_raw_text(conn)
             schema = params.schema or "public"
             conn.execute(f"SET search_path TO {self.dialect.quote_identifier(schema)}")
             if params.statement_timeout_ms > 0:

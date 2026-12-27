@@ -81,6 +81,14 @@ def test_mysql_or_mariadb_end_to_end(env_var: str, tmp_path: Path) -> None:
         db.rollback()
         assert db.query_value(f"SELECT count(*) FROM `{authors}`") == 2
 
+        # Backslash escapes and # comments follow MySQL's rules, also when splitting
+        script = f"# new; author\nINSERT INTO `{authors}` (name) VALUES ('O\\'Reilly; Python'); SELECT 1;"
+        assert [r.error for r in execute_script(db, script)] == [None, None]
+        assert db.has_unsaved_changes
+        assert db.query_value(f"SELECT count(*) FROM `{authors}` WHERE name = 'O''Reilly; Python'") == 1
+        db.rollback()
+        assert db.query_value(f"SELECT count(*) FROM `{authors}`") == 2
+
         csv_path = tmp_path / "mysql_books.csv"
         json_path = tmp_path / "mysql_books.json"
         assert export_csv(db, books, csv_path) == 2

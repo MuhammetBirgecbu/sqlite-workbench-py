@@ -23,6 +23,8 @@ def test_pyinstaller_args_include_remote_drivers_and_keyring(tmp_path):
     joined = " ".join(args)
     assert "--collect-binaries psycopg_binary" in joined
     assert "--hidden-import psycopg_binary" in joined
+    assert "--collect-binaries sqlcipher3" in joined
+    assert "--hidden-import sqlcipher3.dbapi2" in joined
     assert "--collect-submodules keyring.backends" in joined
     assert "--hidden-import win32ctypes.core" in joined
     assert "sqlite_workbench/resources" in joined

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 from PySide6.QtCore import QObject, Signal
 
 from sqlite_workbench.core.connection import DatabaseLike
@@ -10,6 +13,7 @@ from sqlite_workbench.core.drivers import ConnectParams, Driver
 from sqlite_workbench.core.remote import RemoteDatabase
 from sqlite_workbench.core.schema import Schema
 from sqlite_workbench.utils.connections import ConnectionProfile, ConnectionStore
+from sqlite_workbench.utils.i18n import label as ui_text
 from sqlite_workbench.utils.settings import Settings
 from sqlite_workbench.ui.worker import RemoteWorker
 
@@ -44,6 +48,7 @@ class AppContext(QObject):
         self.active_profile: ConnectionProfile | None = None
         self.schema: Schema | None = None
         self.worker = RemoteWorker(self)
+        self.sql_running = False
         for backend in (self.sqlite_db, self.remote_db):
             backend.add_log_listener(lambda sql, src, b=backend: b is self.db and self.sql_logged.emit(sql, src))
             backend.add_change_listener(lambda b=backend: b is self.db and self.state_changed.emit())
@@ -64,6 +69,24 @@ class AppContext(QObject):
             ver = self.remote_db.dialect.name
         return f"{ver} · {self.remote_db.display_name}"
 
+    def set_sql_running(self, running: bool) -> None:
+        """Remember that the Execute SQL tab is busy on the remote connection."""
+        self.sql_running = running
+        self.state_changed.emit()
+
+    def run(self, fn: Callable[[], Any]) -> Any:
+        """Call ``fn``, which uses the active connection, on the thread that owns it.
+
+        SQLite is used right here. A remote connection belongs to the worker thread:
+        PyMySQL connections must not be shared between threads, and with psycopg the
+        window would freeze until the statement running on the worker has finished.
+        """
+        if not self.is_remote:
+            return fn()
+        if self.sql_running:
+            raise DatabaseError(ui_text("Wait for the remote query to finish."))
+        return self.worker.call(fn)
+
     def use_sqlite(self) -> Database:
         """Switch the active backend back to SQLite (closing any remote connection)."""
         self.worker.shutdown()
@@ -83,10 +106,11 @@ class AppContext(QObject):
         params: ConnectParams,
         driver: Driver | None = None,
     ) -> None:
-        """Close any local SQLite database and connect to a remote SQL server."""
+        """Connect to a remote SQL server and close the current database if that worked."""
+        connected, version = self.worker.call(lambda: RemoteDatabase.open_driver(params, driver))
         if self.sqlite_db.is_open:
             self.sqlite_db.close()
-        self.remote_db.connect(params, driver=driver)
+        self.remote_db.attach(connected, version, params)
         self.db = self.remote_db
         self.active_profile = profile
         self.connection_changed.emit()
@@ -95,7 +119,7 @@ class AppContext(QObject):
     def refresh_schema(self) -> None:
         """Re-read the schema and notify all widgets."""
         try:
-            self.schema = self.db.load_schema() if self.db.is_open else None
+            self.schema = self.run(self.db.load_schema) if self.db.is_open else None
         except DatabaseError:
             self.schema = None
         self.schema_changed.emit()

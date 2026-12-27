@@ -130,6 +130,22 @@ def test_postgres_end_to_end(pg_db, tmp_path: Path) -> None:
     assert not db.has_unsaved_changes
     assert db.query_value("SELECT count(*) FROM authors") == 2
 
+    # Statements that look like reads but write must be revertible as well
+    db.execute("EXPLAIN ANALYZE DELETE FROM authors")
+    assert db.has_unsaved_changes
+    assert db.query_value("SELECT count(*) FROM authors") == 0
+    db.rollback()
+    assert db.query_value("SELECT count(*) FROM authors") == 2
+    db.execute("SELECT * INTO books_copy FROM books")
+    assert db.has_unsaved_changes
+    db.rollback()
+    assert db.load_schema().find("books_copy") is None
+
+    # Semicolons inside a $$ body do not end the statement
+    results = list(execute_script(db, "DO $$ BEGIN PERFORM 1; PERFORM 2; END $$; SELECT 'a;b';"))
+    assert [r.error for r in results] == [None, None]
+    db.rollback()
+
     # CSV & JSON export with Decimal, JSONB, and BYTEA
     csv_path = tmp_path / "books.csv"
     json_path = tmp_path / "books.json"
@@ -149,3 +165,36 @@ def test_postgres_end_to_end(pg_db, tmp_path: Path) -> None:
             ro_db.execute("DELETE FROM books")
     finally:
         ro_db.close()
+
+
+def test_sql_ascii_database_shows_text_and_table_names(pg_db) -> None:
+    """Servers installed without a locale use SQL_ASCII; every name used to arrive as bytes."""
+    admin, _schema = pg_db
+    name = f"sw_test_ascii_{os.getpid()}"
+    params = ConnectParams.from_dsn(PG_DSN, read_only=False)
+    admin._driver.execute(f"DROP DATABASE IF EXISTS {name}")
+    admin._driver.execute(
+        f"CREATE DATABASE {name} ENCODING 'SQL_ASCII' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0")
+    params.database = name
+    db = RemoteDatabase()
+    try:
+        db.connect(params)
+        assert "b'" not in db.server_version()
+        db.execute('CREATE TABLE kişiler (id INTEGER PRIMARY KEY, ad TEXT, "Şehir" VARCHAR(20))')
+        db.execute("INSERT INTO kişiler VALUES (%s, %s, %s)", (1, "Yaşar", "İzmir"))
+        # 'Şen' as an old Windows-1254 program would have stored it: not valid UTF-8.
+        db.execute(r"INSERT INTO kişiler VALUES (2, convert_from('\xde656e'::bytea, 'SQL_ASCII'), 'Van')")
+        db.commit()
+        assert [t.name for t in db.load_schema().tables] == ["kişiler"]
+        model = TableModel(db)
+        model.set_table("kişiler")
+        assert [[model.raw_value(r, c) for c in range(3)] for r in range(2)] == [
+            [1, "Yaşar", "İzmir"], [2, "\\xdeen", "Van"]]
+        model.search_all("yaşar")
+        assert model.total_rows == 1
+        result = list(execute_script(db, "SELECT 'ığüş' AS \"Türkçe\", \"Şehir\" FROM kişiler WHERE id = 1"))[0]
+        assert (result.error, result.columns, [tuple(r) for r in result.rows]) == (
+            None, ["Türkçe", "Şehir"], [("ığüş", "İzmir")])
+    finally:
+        db.close()
+        admin._driver.execute(f"DROP DATABASE IF EXISTS {name}")

@@ -16,7 +16,17 @@ from typing import TYPE_CHECKING, Any
 
 from sqlite_workbench.core.connection import SQLITE_CAPS, Capabilities
 from sqlite_workbench.core.dialects import SQLITE_DIALECT, Dialect
-from sqlite_workbench.core.sqlutils import first_keyword, tokenize
+from sqlite_workbench.core.encryption import (
+    SQLITE_ERRORS,
+    connect_sqlcipher,
+    copy_encrypted,
+    export_decrypted,
+    export_encrypted,
+    is_encrypted_file,
+    is_wrong_passphrase,
+    mask_sensitive_sql,
+)
+from sqlite_workbench.core.sqlutils import first_keyword, quote_literal, tokenize
 
 if TYPE_CHECKING:
     from sqlite_workbench.core.schema import Schema
@@ -57,6 +67,14 @@ class ReadOnlyError(DatabaseError):
     """Raised when trying to modify a database opened in read-only mode."""
 
 
+class EncryptionRequiredError(DatabaseError):
+    """Raised when opening an encrypted SQLCipher file without a passphrase."""
+
+
+class InvalidPassphraseError(DatabaseError):
+    """Raised when the supplied passphrase or SQLCipher compatibility version is wrong."""
+
+
 def needs_transaction(sql: str) -> bool:
     """Return True if ``sql`` may modify the database and should run in a transaction."""
     keyword = first_keyword(sql)
@@ -95,9 +113,12 @@ class Database:
     """Wrapper around a ``sqlite3.Connection`` with explicit write/revert semantics."""
 
     def __init__(self) -> None:
-        self._conn: sqlite3.Connection | None = None
+        self._conn: Any = None
         self.path: Path | None = None
         self.read_only: bool = False
+        self.is_encrypted: bool = False
+        self.cipher_compat: int = 4
+        self._passphrase: str | None = None
         self.dialect: Dialect = SQLITE_DIALECT
         self.capabilities: Capabilities = SQLITE_CAPS
         self._log_listeners: list[LogListener] = []
@@ -130,24 +151,48 @@ class Database:
             raise NoDatabaseError("No database is open.")
         return self._conn
 
-    def open(self, path: str | Path, read_only: bool = False) -> None:
-        """Open an existing database file (closing the current one first)."""
+    def open(
+        self,
+        path: str | Path,
+        read_only: bool = False,
+        *,
+        passphrase: str | None = None,
+        cipher_compat: int = 4,
+    ) -> None:
+        """Open an existing SQLite or SQLCipher file. The current one is closed only if this succeeds."""
         path = Path(path)
         if not path.exists():
             raise DatabaseError(f"File not found: {path}")
-        self.close()
+        encrypted = passphrase is not None
+        if not encrypted and is_encrypted_file(path):
+            raise EncryptionRequiredError(f"{path.name} is encrypted. Enter the passphrase to open it.")
+        compat = 3 if cipher_compat == 3 else 4
+        conn = None
         try:
-            if read_only:
-                uri = path.resolve().as_uri() + "?mode=ro"
-                conn = sqlite3.connect(uri, uri=True, isolation_level=None)
+            if encrypted:
+                conn = connect_sqlcipher(path, passphrase, read_only=read_only, compat=compat)
             else:
-                conn = sqlite3.connect(str(path), isolation_level=None)
-            # Reading the schema fails early if the file is not a SQLite database.
-            conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
-        except sqlite3.Error as exc:
+                if read_only:
+                    uri = path.resolve().as_uri() + "?mode=ro"
+                    conn = sqlite3.connect(uri, uri=True, isolation_level=None)
+                else:
+                    conn = sqlite3.connect(str(path), isolation_level=None)
+                # Reading the schema fails early if the file is not a SQLite database.
+                conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        except (*SQLITE_ERRORS, RuntimeError) as exc:
+            if conn is not None:
+                conn.close()
+            if encrypted and is_wrong_passphrase(exc):
+                raise InvalidPassphraseError(
+                    f"Could not decrypt {path.name}. Check the passphrase and SQLCipher version."
+                ) from exc
             raise DatabaseError(f"Could not open {path.name}: {exc}") from exc
+        self.close()
         self._setup_connection(conn)
         self._conn, self.path, self.read_only = conn, path, read_only
+        self.is_encrypted = encrypted
+        self.cipher_compat = compat
+        self._passphrase = passphrase
         self._notify_change()
 
     def create(self, path: str | Path) -> None:
@@ -172,14 +217,68 @@ class Database:
         if self.has_unsaved_changes:
             raise PendingChangesError("Write or revert pending changes before making a backup.")
         try:
-            path.touch(exist_ok=False)
-            target = sqlite3.connect(str(path))
-            try:
-                self.connection.backup(target)
-            finally:
-                target.close()
-        except (OSError, sqlite3.Error) as exc:
+            path = Path(path)
+            if self.is_encrypted:
+                copy_encrypted(self.connection, path, self._passphrase, compat=self.cipher_compat)
+            else:
+                path.touch(exist_ok=False)
+                target = sqlite3.connect(str(path))
+                try:
+                    self.connection.backup(target)
+                finally:
+                    target.close()
+        except FileExistsError as exc:
+            raise DatabaseError(f"{path.name} already exists. Choose a new file name.") from exc
+        except (*SQLITE_ERRORS, OSError, RuntimeError) as exc:
             raise DatabaseError(str(exc)) from exc
+
+    def encrypt_to(self, path: str | Path, passphrase: str, *, compat: int = 4) -> None:
+        """Write an encrypted SQLCipher copy of this plain database file to ``path``."""
+        if self.is_encrypted:
+            raise DatabaseError("This database is already encrypted.")
+        if self.path is None:
+            raise DatabaseError("Save the database to a file before encrypting it.")
+        if self.has_unsaved_changes:
+            raise PendingChangesError("Write or revert pending changes before encrypting the database.")
+        if not passphrase:
+            raise DatabaseError("Passphrase cannot be empty.")
+        self._export(export_encrypted, self.path, Path(path), passphrase, compat=compat)
+
+    def decrypt_to(self, path: str | Path) -> None:
+        """Write an unencrypted SQLite copy of this encrypted database to ``path``."""
+        if not self.is_encrypted:
+            raise DatabaseError("This database is not encrypted.")
+        if self.has_unsaved_changes:
+            raise PendingChangesError("Write or revert pending changes before decrypting the database.")
+        self._export(export_decrypted, self.path, Path(path), self._passphrase, compat=self.cipher_compat)
+
+    @staticmethod
+    def _export(export: Callable[..., None], source: Path, target: Path, passphrase: str, *, compat: int) -> None:
+        """Run an export that opens its own connection, so it may be called from any thread."""
+        try:
+            export(source, target, passphrase, compat=compat)
+        except FileExistsError as exc:
+            raise DatabaseError(f"{target.name} already exists. Choose a new file name.") from exc
+        except (*SQLITE_ERRORS, OSError, RuntimeError) as exc:
+            raise DatabaseError(str(exc)) from exc
+
+    def rekey(self, new_passphrase: str) -> None:
+        """Change the passphrase of the currently open encrypted database."""
+        if not self.is_encrypted:
+            raise DatabaseError("This database is not encrypted.")
+        if self.read_only:
+            raise ReadOnlyError("The database is opened read-only.")
+        if self.has_unsaved_changes:
+            raise PendingChangesError("Write or revert pending changes before changing the passphrase.")
+        if not new_passphrase:
+            raise DatabaseError("Passphrase cannot be empty.")
+        self._log("PRAGMA rekey = '***'", SOURCE_APP)
+        try:
+            self.connection.execute(f"PRAGMA rekey = {quote_literal(new_passphrase)}")
+        except SQLITE_ERRORS as exc:
+            raise DatabaseError(str(exc)) from exc
+        self._passphrase = new_passphrase
+        self._notify_change()
 
     def open_memory(self) -> None:
         """Open an in-memory database (handy for tests and quick experiments)."""
@@ -205,6 +304,9 @@ class Database:
         self._conn = None
         self.path = None
         self.read_only = False
+        self.is_encrypted = False
+        self.cipher_compat = 4
+        self._passphrase = None
         self._restore_foreign_keys = False
         self._notify_change()
 
@@ -218,8 +320,9 @@ class Database:
         self._change_listeners.append(listener)
 
     def _log(self, sql: str, source: str) -> None:
+        safe_sql = mask_sensitive_sql(sql)
         for listener in self._log_listeners:
-            listener(sql, source)
+            listener(safe_sql, source)
 
     def _notify_change(self) -> None:
         for listener in self._change_listeners:
@@ -316,7 +419,7 @@ class Database:
         self._log(sql, source)
         try:
             cursor = self.connection.executemany(sql, rows)
-        except sqlite3.Error as exc:
+        except SQLITE_ERRORS as exc:
             raise DatabaseError(str(exc)) from exc
         return cursor.rowcount
 
@@ -326,7 +429,7 @@ class Database:
         self._log(sql, source)
         try:
             return self.connection.execute(sql, params)
-        except sqlite3.Error as exc:
+        except SQLITE_ERRORS as exc:
             raise DatabaseError(str(exc)) from exc
 
     def query(self, sql: str, params: Sequence[Any] = ()) -> list[tuple[Any, ...]]:

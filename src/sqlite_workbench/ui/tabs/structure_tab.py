@@ -102,7 +102,7 @@ class StructureTab(QWidget):
             self.schema_combo.blockSignals(False)
             return
         try:
-            names = self.ctx.db.list_schemas()
+            names = self.ctx.run(self.ctx.db.list_schemas)
         except DatabaseError:
             names = []
         current = self.ctx.db.current_schema or ""
@@ -121,7 +121,7 @@ class StructureTab(QWidget):
         if schema == self.ctx.db.current_schema:
             return
         try:
-            self.ctx.db.set_schema(schema)
+            self.ctx.run(lambda: self.ctx.db.set_schema(schema))
         except DatabaseError as exc:
             QMessageBox.warning(self, ui_text("Schema"), str(exc))
             self._refresh_schemas()
@@ -152,6 +152,7 @@ class StructureTab(QWidget):
 
     def _update_actions(self) -> None:
         selected = self.selected_object()
+        self.schema_combo.setEnabled(not self.ctx.sql_running)
         can_alter = self.ctx.db.is_open and not self.ctx.db.read_only and self.ctx.db.capabilities.alter_table
         for act in self.ddl_actions:
             act.setVisible(not self.ctx.db.is_open or self.ctx.db.capabilities.alter_table)

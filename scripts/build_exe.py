@@ -66,9 +66,11 @@ def pyinstaller_args(output: Path, work: Path) -> list[str]:
         "--distpath", str(output),
         "--workpath", str(work),
         "--specpath", str(work),
-        # Remote SQL drivers and OS keyring backends.
+        # Remote SQL drivers, SQLCipher, and OS keyring backends.
         "--collect-binaries", "psycopg_binary",
         "--hidden-import", "psycopg_binary",
+        "--collect-binaries", "sqlcipher3",
+        "--hidden-import", "sqlcipher3.dbapi2",
         "--collect-submodules", "keyring.backends",
         "--hidden-import", "win32ctypes.core",
         # Only the Qt parts we use; keeps the folder smaller.

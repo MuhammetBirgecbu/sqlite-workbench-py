@@ -48,6 +48,22 @@ def test_engine_cards_port_and_schema_visibility(tmp_path: Path) -> None:
         app.processEvents()
 
 
+def test_usual_user_name_is_prefilled_but_never_replaces_a_typed_one(tmp_path: Path) -> None:
+    app, _store, _vault, _ini, dialog = _make_dialog(tmp_path)
+    try:
+        assert dialog.user_edit.text() == "postgres"
+        dialog._select_engine("mysql", reset_port=True)
+        assert dialog.user_edit.text() == "root"
+        dialog.user_edit.setText("ayse")
+        dialog._select_engine("postgresql", reset_port=True)
+        assert dialog.user_edit.text() == "ayse"
+        dialog._new_profile()
+        assert dialog.user_edit.text() == "postgres"
+    finally:
+        dialog.deleteLater()
+        app.processEvents()
+
+
 def test_url_to_host_sync_and_test_connection(tmp_path: Path) -> None:
     app, store, vault, ini, dialog = _make_dialog(tmp_path)
     try:

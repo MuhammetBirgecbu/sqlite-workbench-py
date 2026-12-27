@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from sqlite_workbench.utils.i18n import label as ui_text
 
+from decimal import Decimal
 from typing import Any
 from math import isfinite
 from sqlite_workbench.core.database import DatabaseError
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
+from matplotlib.collections import PolyCollection
 from matplotlib.figure import Figure
-from PySide6.QtCore import Qt
+import numpy as np
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
@@ -28,12 +31,20 @@ from PySide6.QtWidgets import (
 
 PLOT_TYPES = ("Line", "Scatter", "Bar")
 ROW_NUMBER = "<row number>"
+# axes.bar() creates one object per bar, which takes seconds for thousands of them.
+MAX_BAR_PATCHES = 300
+# Charts of more rows are drawn after a short pause, so that typing in the search box
+# or switching tables does not wait for a chart that is replaced a moment later.
+INSTANT_ROWS = 300
+DRAW_DELAY_MS = 250
 
 
 def to_number(value: Any) -> float | None:
     """Convert a cell value to a float for plotting (None if it is not numeric)."""
     if isinstance(value, bool):
         return float(value)
+    if isinstance(value, Decimal):  # NUMERIC/DECIMAL, SUM() and AVG() of remote engines
+        return float(value) if value.is_finite() else None
     if isinstance(value, (int, float)):
         return float(value)
     if isinstance(value, str):
@@ -74,6 +85,10 @@ class PlotDock(QDockWidget):
         self._model: Any = None
         self._selection = {}
         self._source = None
+        self._draw_timer = QTimer(self)
+        self._draw_timer.setSingleShot(True)
+        self._draw_timer.setInterval(DRAW_DELAY_MS)
+        self._draw_timer.timeout.connect(self.draw)
 
         self.x_combo = QComboBox()
         self.y_list = SeriesList()
@@ -118,8 +133,11 @@ class PlotDock(QDockWidget):
         splitter.setSizes([238, 320])
         self.setWidget(splitter)
 
-    def set_model(self, model: Any) -> None:
-        """Use the columns of a TableModel or ResultModel as the data source."""
+    def set_model(self, model: Any, lazy: bool = False) -> None:
+        """Use the columns of a TableModel or ResultModel as the data source.
+
+        With ``lazy`` a chart of many rows is drawn a moment later.
+        """
         if self._source is not None:
             if self._checked_y():
                 self._selection[self._source] = (self.x_combo.currentIndex(), self._checked_y())
@@ -146,7 +164,15 @@ class PlotDock(QDockWidget):
             self.y_list.addItem(item)
         self.x_combo.blockSignals(False)
         self.y_list.blockSignals(False)
-        self.draw()
+        if lazy and names and model.rowCount() > INSTANT_ROWS:
+            self._draw_timer.start()
+        else:
+            self.draw()
+
+    @property
+    def is_shown(self) -> bool:
+        """False while hidden *or behind another dock tab*, where isVisible() is still True."""
+        return self.isVisible() and not self.visibleRegion().isEmpty()
 
     def suggest_axes(self, names):
         if not names or not self._model.rowCount():
@@ -177,6 +203,9 @@ class PlotDock(QDockWidget):
 
     def draw(self) -> None:
         """Redraw the chart from the current selection."""
+        self._draw_timer.stop()
+        if not self.is_shown and self._column_names():
+            return  # drawn by visibilityChanged as soon as somebody looks at it
         self.figure.clear()
         dark = self.palette().window().color().lightness() < 128
         ink = "#dce6f8" if dark else "#263550"
@@ -191,9 +220,6 @@ class PlotDock(QDockWidget):
         if not y_columns:
             self.hint.setText(ui_text("Click a numeric Y column, e.g. Revenue."))
             self.canvas.draw_idle()
-            return
-        if not self.isVisible():
-            self.hint.setText(ui_text("Draw"))
             return
         x_index = self.x_combo.currentIndex() - 1
         names = self._column_names()
@@ -229,6 +255,7 @@ class PlotDock(QDockWidget):
             self.hint.setText(ui_text("No numeric Y values. Use a date or label for X and a number for Y."))
             self.canvas.draw_idle()
             return
+        self.figure.clear()  # a remote query lets other events in, which may have drawn already
         self.save_button.setEnabled(True)
         info = ui_text("First 10,000 rows") if truncated else ui_text("{} rows").format(len(rows))
         self.hint.setText(info + " · Y = " + ", ".join(name for name, _ in series)
@@ -248,7 +275,7 @@ class PlotDock(QDockWidget):
             elif kind == "Bar":
                 width = 0.8 / len(series)
                 offset = (position - (len(series)-1)/2) * width
-                axes.bar([i + offset for i in indices_x], y_data, width=width, label=label)
+                self._draw_bars(axes, [i + offset for i in indices_x], y_data, width, label)
                 ticks = list(range(0, len(rows), max(1, (len(rows)+11)//12)))
                 axes.set_xticks(ticks)
                 axes.set_xticklabels([str(x_raw[i])[:24] for i in ticks], rotation=45, ha="right")
@@ -265,6 +292,22 @@ class PlotDock(QDockWidget):
         axes.set_axisbelow(True)
         axes.grid(True, axis="y", color=ink, alpha=0.16)
         self.canvas.draw_idle()
+
+    @staticmethod
+    def _draw_bars(axes, centers, heights, width, label) -> None:
+        if len(centers) <= MAX_BAR_PATCHES:
+            axes.bar(centers, heights, width=width, label=label)
+            return
+        # The same rectangles as one object
+        corners = np.zeros((len(centers), 4, 2))
+        corners[:, :2, 0] = np.asarray(centers)[:, None] - width / 2
+        corners[:, 2:, 0] = np.asarray(centers)[:, None] + width / 2
+        corners[:, 1:3, 1] = np.asarray(heights)[:, None]
+        color = axes._get_patches_for_fill.get_next_color()
+        bars = PolyCollection(corners, facecolors=color, linewidths=0, label=label)
+        bars.sticky_edges.y.append(0)
+        axes.add_collection(bars)
+        axes.autoscale_view()
 
     def save_image(self) -> None:
         """Save the chart as PNG, SVG or PDF."""

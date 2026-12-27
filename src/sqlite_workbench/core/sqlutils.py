@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -66,14 +67,17 @@ class Statement:
     end: int
 
 
-def split_statements(script: str) -> list[Statement]:
+def split_statements(script: str, dialect: str = "sqlite") -> list[Statement]:
     """Split a SQL script into complete statements.
 
+    Remote engines have their own string and body syntax, see :func:`_split_remote`.
     ``sqlite3.complete_statement`` understands strings, comments and
     ``CREATE TRIGGER ... BEGIN ... END`` blocks, so we cut the script at every
     semicolon where the text collected so far forms a complete statement.
     Trailing text without a semicolon is returned as a final statement.
     """
+    if dialect != "sqlite":
+        return _split_remote(script, dialect)
     statements: list[Statement] = []
     start = 0
     for match in re.finditer(";", script):
@@ -90,15 +94,20 @@ def split_statements(script: str) -> list[Statement]:
 def _append_statement(result: list[Statement], script: str, start: int, end: int) -> None:
     """Add ``script[start:end]`` to ``result`` unless it only holds whitespace or comments."""
     chunk = script[start:end]
+    if strip_comments(chunk.strip()).strip(" \t\r\n;"):
+        result.append(_trimmed_statement(script, start, end))
+
+
+def _trimmed_statement(script: str, start: int, end: int) -> Statement:
+    chunk = script[start:end]
     stripped = chunk.strip()
-    leading = len(chunk) - len(chunk.lstrip())
-    if strip_comments(stripped).strip(" \t\r\n;"):
-        result.append(Statement(stripped, start + leading, start + leading + len(stripped)))
+    start += len(chunk) - len(chunk.lstrip())
+    return Statement(stripped, start, start + len(stripped))
 
 
-def statement_at(script: str, position: int) -> Statement | None:
+def statement_at(script: str, position: int, dialect: str = "sqlite") -> Statement | None:
     """Return the statement that contains (or ends just before) ``position``."""
-    statements = split_statements(script)
+    statements = split_statements(script, dialect)
     for statement in statements:
         if statement.start <= position <= statement.end:
             return statement
@@ -175,3 +184,110 @@ def first_keyword(sql: str) -> str:
         if token.kind != "space":
             return ""
     return ""
+
+
+# ------------------------------------------------------------- remote engines
+# sqlite3.complete_statement() and _TOKEN_RE only know SQLite's syntax. PostgreSQL has
+# $$bodies$$, E'' strings and nested comments; MySQL has backslash escapes and # comments.
+_REMOTE_LEXERS: dict[str, re.Pattern[str]] = {
+    "postgresql": re.compile(
+        r"""
+        (?P<space>\s+)
+      | (?P<comment>--[^\n]*)
+      | (?P<block>/\*)
+      | (?P<string>[eE]'(?:[^'\\]|\\.|'')*'?|'(?:[^']|'')*'?)
+      | (?P<dollar>\$(?P<tag>(?:[^\W\d]\w*)?)\$.*?(?:\$(?P=tag)\$|\Z))
+      | (?P<identifier>"(?:[^"]|"")*"?)
+      | (?P<word>[^\W\d][\w$]*)
+      | (?P<number>\d[\w.]*)
+      | (?P<symbol>.)
+        """,
+        re.VERBOSE | re.DOTALL,
+    ),
+    "mysql": re.compile(
+        r"""
+        (?P<space>\s+)
+      | (?P<comment>--(?=\s|\Z)[^\n]*|\#[^\n]*)
+      | (?P<executable>/\*M?!\d*|\*/)
+      | (?P<block>/\*)
+      | (?P<string>'(?:[^'\\]|\\.|'')*'?|"(?:[^"\\]|\\.|"")*"?)
+      | (?P<identifier>`(?:[^`]|``)*`?)
+      | (?P<word>[^\W\d][\w$]*)
+      | (?P<number>\d[\w.]*)
+      | (?P<symbol>.)
+        """,
+        re.VERBOSE | re.DOTALL,
+    ),
+}
+_BLOCK_EDGE_RE = re.compile(r"/\*|\*/")
+# The first of these words after CREATE tells whether a BEGIN ... END body may follow.
+_ROUTINES = {"TRIGGER", "PROCEDURE", "FUNCTION", "EVENT"}
+_OTHER_OBJECTS = {"TABLE", "VIEW", "INDEX", "DATABASE", "SCHEMA", "SEQUENCE", "TYPE", "EXTENSION", "ROLE"}
+
+
+def _block_comment_end(sql: str, start: int, nested: bool) -> int:
+    """Position after the ``/* */`` comment that opens at ``start``."""
+    depth, position = 0, start
+    while match := _BLOCK_EDGE_RE.search(sql, position):
+        position = match.end()
+        if match.group() == "*/":
+            depth -= 1
+            if depth <= 0:
+                return position
+        elif nested or depth == 0:
+            depth += 1
+    return len(sql)
+
+
+def _remote_tokens(sql: str, dialect: str) -> Iterator[Token]:
+    """Yield the tokens of a remote statement without whitespace and comments."""
+    lexer = _REMOTE_LEXERS[dialect]
+    position = 0
+    while match := lexer.match(sql, position):
+        position = match.end()
+        kind = match.lastgroup or "symbol"
+        if kind == "block":
+            position = _block_comment_end(sql, match.start(), nested=dialect == "postgresql")
+        elif kind not in ("space", "comment", "executable"):
+            yield Token(kind, match.group(), match.start())
+
+
+def remote_words(sql: str, dialect: str) -> Iterator[str]:
+    """Yield the upper-case words of ``sql``, skipping strings, quoted names and comments."""
+    return (token.text.upper() for token in _remote_tokens(sql, dialect) if token.kind == "word")
+
+
+def _split_remote(script: str, dialect: str) -> list[Statement]:
+    """Split at top-level semicolons, keeping ``CREATE TRIGGER ... BEGIN ... END`` bodies whole."""
+    statements: list[Statement] = []
+    start = depth = 0
+    first = previous = ""
+    routine: bool | None = None
+    has_code = False
+    for token in _remote_tokens(script, dialect):
+        if token.text == ";" and depth == 0:
+            end = token.start + 1
+            if has_code:
+                statements.append(_trimmed_statement(script, start, end))
+            start, first, previous, routine, has_code = end, "", "", None, False
+            continue
+        has_code = True
+        if token.kind != "word":
+            previous = ""
+            continue
+        word = token.text.upper()
+        first = first or word
+        if first == "CREATE" and routine is None and word in _ROUTINES | _OTHER_OBJECTS:
+            routine = word in _ROUTINES
+        elif routine:
+            if previous == "END":
+                if word in ("IF", "LOOP", "WHILE", "REPEAT"):
+                    depth += 1  # "END IF" closes an IF, not the body
+            elif word in ("BEGIN", "CASE"):
+                depth += 1
+            if word == "END":
+                depth = max(0, depth - 1)
+        previous = word
+    if has_code:
+        statements.append(_trimmed_statement(script, start, len(script)))
+    return statements
